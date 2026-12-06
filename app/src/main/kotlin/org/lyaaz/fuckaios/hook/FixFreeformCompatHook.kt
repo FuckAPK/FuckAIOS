@@ -16,12 +16,13 @@ class FixFreeformCompatHook : SystemServerHook {
 
     override val name: String = "FreeformCompat"
 
-    private val loggedPackages = ConcurrentHashMap.newKeySet<String>()
+    private val seenWhitelistPackages = ConcurrentHashMap.newKeySet<String>()
+    private val originalForceSupportCache = ConcurrentHashMap<String, Boolean>()
     private val loggedNativeAspectEvents = ConcurrentHashMap.newKeySet<String>()
-    private val bypassForceSupportHook = ThreadLocal.withInitial { false }
-    private val inNativeAspectContext = ThreadLocal.withInitial { false }
+    private val inNativeAspectContext = ThreadLocal<Boolean>()
 
     private var isForceSupportMethod: Method? = null
+    private var isForceSupportOriginInvoker: XposedInterface.Invoker<*, Method>? = null
     private var activityRecordInfoField: Field? = null
     private var activityInfoResizeModeField: Field? = null
     private var taskAtmServiceField: Field? = null
@@ -51,6 +52,7 @@ class FixFreeformCompatHook : SystemServerHook {
         val wmsClass = Class.forName("com.android.server.wm.WindowManagerService", false, cl)
 
         cacheReflection(
+            context = context,
             windowReplyUtilsClass = windowReplyUtilsClass,
             tdaMifavorClass = tdaMifavorClass,
             modifierClass = modifierClass,
@@ -84,6 +86,7 @@ class FixFreeformCompatHook : SystemServerHook {
     }
 
     private fun cacheReflection(
+        context: SystemServerHookContext,
         windowReplyUtilsClass: Class<*>,
         tdaMifavorClass: Class<*>,
         modifierClass: Class<*>,
@@ -91,10 +94,14 @@ class FixFreeformCompatHook : SystemServerHook {
         activityRecordClass: Class<*>,
         atmClass: Class<*>,
     ) {
-        isForceSupportMethod = windowReplyUtilsClass.getDeclaredMethod(
+        val forceSupportMethod = windowReplyUtilsClass.getDeclaredMethod(
             "isForceSupportWhiteListForWR",
             String::class.java,
         )
+        isForceSupportMethod = forceSupportMethod
+        isForceSupportOriginInvoker = context.module
+            .getInvoker(forceSupportMethod)
+            .setType(XposedInterface.Invoker.Type.ORIGIN)
         activityRecordInfoField = activityRecordClass.getField("info")
         activityInfoResizeModeField = ActivityInfo::class.java.getDeclaredField("resizeMode").apply {
             isAccessible = true
@@ -151,16 +158,19 @@ class FixFreeformCompatHook : SystemServerHook {
             executable = method,
             localId = "wm_window_reply_force_support_whitelist",
             hooker = XposedInterface.Hooker { chain ->
-                if (!context.isFeatureEnabled(Feature.FREEFORM_COMPAT) || bypassForceSupportHook.get() == true) {
+                if (!context.isFeatureEnabled(Feature.FREEFORM_COMPAT)) {
                     return@Hooker chain.proceed()
                 }
                 val packageName = chain.getArg(0) as? String
                 if (packageName.isNullOrBlank() || packageName in EXCLUDED_PACKAGES) {
                     return@Hooker chain.proceed()
                 }
-                val original = (chain.proceed() as? Boolean) ?: false
-                if (!original && loggedPackages.add(packageName)) {
-                    context.logI("granted WindowReply forceSupport whitelist for $packageName")
+                if (seenWhitelistPackages.add(packageName)) {
+                    val original = (chain.proceed() as? Boolean) ?: false
+                    originalForceSupportCache[packageName] = original
+                    if (!original) {
+                        context.logI("granted WindowReply forceSupport whitelist for $packageName")
+                    }
                 }
                 true
             },
@@ -668,20 +678,18 @@ class FixFreeformCompatHook : SystemServerHook {
         return try {
             block()
         } finally {
-            inNativeAspectContext.set(false)
+            inNativeAspectContext.remove()
         }
     }
 
     private fun isOriginalForceSupport(packageName: String): Boolean {
-        val method = isForceSupportMethod ?: return false
-        bypassForceSupportHook.set(true)
-        return try {
-            (method.invoke(null, packageName) as? Boolean) ?: false
-        } catch (_: Throwable) {
-            false
-        } finally {
-            bypassForceSupportHook.set(false)
-        }
+        originalForceSupportCache[packageName]?.let { return it }
+        val invoker = isForceSupportOriginInvoker ?: return false
+        val result = runCatching {
+            (invoker.invoke(null, packageName) as? Boolean) ?: false
+        }.getOrDefault(false)
+        originalForceSupportCache[packageName] = result
+        return result
     }
 
     private fun isForceUnlockedUnresizeable(activityRecord: Any?): Boolean {
@@ -1224,6 +1232,12 @@ class FixFreeformCompatHook : SystemServerHook {
             "com.android.launcher3",
             "com.zte.floatassist",
             "com.zte.mfvkeyguard",
+            "com.android.inputmethod.latin",
+            "com.google.android.inputmethod.latin",
+            "com.sohu.inputmethod.sogou",
+            "com.baidu.input",
+            "com.iflytek.inputmethod",
+            "com.tencent.wetype",
         )
     }
 }

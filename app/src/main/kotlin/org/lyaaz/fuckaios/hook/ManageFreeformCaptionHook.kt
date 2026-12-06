@@ -61,6 +61,7 @@ class ManageFreeformCaptionHook : SystemServerHook {
 
     private val overlays = ConcurrentHashMap<Int, CaptionOverlay>()
     private val loggedTasks = ConcurrentHashMap.newKeySet<String>()
+    private val originalForceSupportCache = ConcurrentHashMap<String, Boolean>()
 
     // Reflection handles
     private var isForceSupportOriginInvoker: XposedInterface.Invoker<*, Method>? = null
@@ -215,7 +216,10 @@ class ManageFreeformCaptionHook : SystemServerHook {
     private var lastHangTapTimeMs: Long = 0L
     private var lastHangTapTaskId: Int = -1
     private var hangDoubleTapArmed: Boolean = false
+    @Volatile
     private var pendingSingleTapExit: Runnable? = null
+    @Volatile
+    private var lastWmsHandler: Handler? = null
 
     override fun hook(context: SystemServerHookContext) {
         val cl = context.classLoader
@@ -293,17 +297,28 @@ class ManageFreeformCaptionHook : SystemServerHook {
     }
 
     override fun onUnload() {
+        val pending = pendingSingleTapExit
+        pendingSingleTapExit = null
+        if (pending != null) {
+            runCatching { lastWmsHandler?.removeCallbacks(pending) }
+        }
+        lastWmsHandler = null
+        resetActivePointer()
+        lastDraggingTaskId = -1
+        originalForceSupportCache.clear()
+
         val snapshot = ArrayList(overlays.values)
         overlays.clear()
         if (snapshot.isEmpty()) {
             return
         }
         runCatching {
-            val tx = SurfaceControl.Transaction()
-            for (overlay in snapshot) {
-                overlay.destroy(tx)
+            SurfaceControl.Transaction().use { tx ->
+                for (overlay in snapshot) {
+                    overlay.destroy(tx)
+                }
+                tx.apply()
             }
-            tx.apply()
         }.onFailure {
             for (overlay in snapshot) {
                 runCatching { overlay.destroy(null) }
@@ -689,11 +704,11 @@ class ManageFreeformCaptionHook : SystemServerHook {
         launchItem: Any,
     ) {
         runCatching {
-            val info = launchItemInfoField?.get(launchItem) as? ActivityInfo ?: return
-            if (!isManagedActivityInfo(context, info)) return
             val intent = launchItemIntentField?.get(launchItem) as? Intent ?: return
             val id = intent.identifier ?: return
             if (!id.endsWith(WR_SUFFIX)) return
+            val info = launchItemInfoField?.get(launchItem) as? ActivityInfo ?: return
+            if (!isManagedActivityInfo(context, info)) return
             intent.identifier = id.removeSuffix(WR_SUFFIX).ifEmpty { null }
             if (loggedTasks.add("launch:${info.packageName}")) {
                 context.logI("stripped client LaunchActivityItem _WindowReply identifier for ${info.packageName}")
@@ -1110,23 +1125,24 @@ class ManageFreeformCaptionHook : SystemServerHook {
         forceHang: Boolean?,
     ) {
         val rootTask = taskGetRootTaskMethod?.invoke(task) ?: task
-        val immediateTx = SurfaceControl.Transaction()
-        val transactions = ArrayList<SurfaceControl.Transaction>(3)
-        transactions.add(immediateTx)
-        val syncTx = runCatching {
-            taskGetSyncTransactionMethod?.invoke(rootTask) as? SurfaceControl.Transaction
-        }.getOrNull()
-        if (syncTx != null) {
-            transactions.add(syncTx)
+        SurfaceControl.Transaction().use { immediateTx ->
+            val transactions = ArrayList<SurfaceControl.Transaction>(3)
+            transactions.add(immediateTx)
+            val syncTx = runCatching {
+                taskGetSyncTransactionMethod?.invoke(rootTask) as? SurfaceControl.Transaction
+            }.getOrNull()
+            if (syncTx != null) {
+                transactions.add(syncTx)
+            }
+            val pendingTx = runCatching {
+                taskGetPendingTransactionMethod?.invoke(rootTask) as? SurfaceControl.Transaction
+            }.getOrNull()
+            if (pendingTx != null && pendingTx !== syncTx) {
+                transactions.add(pendingTx)
+            }
+            syncTaskOverlayMulti(context, rootTask, transactions, forceHang)
+            immediateTx.apply()
         }
-        val pendingTx = runCatching {
-            taskGetPendingTransactionMethod?.invoke(rootTask) as? SurfaceControl.Transaction
-        }.getOrNull()
-        if (pendingTx != null && pendingTx !== syncTx) {
-            transactions.add(pendingTx)
-        }
-        syncTaskOverlayMulti(context, rootTask, transactions, forceHang)
-        immediateTx.apply()
     }
 
     private fun syncTaskOverlay(
@@ -1149,8 +1165,9 @@ class ManageFreeformCaptionHook : SystemServerHook {
         val taskSurface = taskSurfaceControlField?.get(rootTask) as? SurfaceControl
 
         if (!isEnabled(context) || taskSurface == null || !isTaskActiveManagedWr(context, rootTask)) {
-            val resetBounds = runCatching { taskGetBoundsMethod?.invoke(rootTask) as? Rect }.getOrNull()
-            removeOverlay(taskId, transactions.firstOrNull(), resetBounds)
+            if (overlays.containsKey(taskId)) {
+                removeOverlay(taskId, transactions.firstOrNull())
+            }
             return
         }
 
@@ -1160,7 +1177,7 @@ class ManageFreeformCaptionHook : SystemServerHook {
         val width = bounds.width()
         val height = bounds.height()
         if (width <= 0 || height <= 0) {
-            removeOverlay(taskId, transactions.firstOrNull(), null)
+            removeOverlay(taskId, transactions.firstOrNull())
             return
         }
 
@@ -1209,187 +1226,148 @@ class ManageFreeformCaptionHook : SystemServerHook {
         val animator = wmsAnimatorField?.get(wms) ?: return null
         val choreographer = animatorGetChoreographerMethod?.invoke(animator) as? Choreographer ?: return null
 
-        // 1. Real InputChannel + draining receiver so InputDispatcher tracks touch gestures
-        //    and TaskPositioningController can transferTouchGesture() to TaskPositioner!
-        val inputChannel = imsCreateInputChannelMethod?.invoke(ims, "FuckAIOS-WrInput#$taskId") ?: return null
-        val inputToken = inputChannelGetTokenMethod?.invoke(inputChannel) as? IBinder ?: run {
-            runCatching { inputChannelDisposeMethod?.invoke(inputChannel) }
-            return null
-        }
-        val listenerProxy = simpleReceiverListenerClass?.let { iface ->
-            Proxy.newProxyInstance(iface.classLoader, arrayOf(iface)) { _, method, _ ->
-                if (method.name == "onInputEvent") true else null
+        val rollback = ArrayList<() -> Unit>(10)
+        fun abort(): CaptionOverlay? {
+            for (i in rollback.lastIndex downTo 0) {
+                runCatching { rollback[i].invoke() }
             }
-        }
-        val inputReceiver = if (listenerProxy != null) {
-            runCatching {
-                simpleReceiverCtor?.newInstance(inputChannel, animHandler.looper, choreographer, listenerProxy)
-            }.getOrNull()
-        } else {
-            null
-        }
-        if (inputReceiver == null) {
-            runCatching { imsRemoveInputChannelMethod?.invoke(ims, inputToken) }
-            runCatching { inputChannelDisposeMethod?.invoke(inputChannel) }
             return null
         }
 
-        // 2. Container layer for touch absorption (zero buffer, exact crop hit area)
-        val inputBuilder = taskMakeSurfaceMethod?.invoke(task) ?: run {
-            disposeInputChannel(ims, inputChannel, inputToken, inputReceiver)
-            return null
-        }
-        scBuilderSetParentMethod?.invoke(inputBuilder, parentSurface)
-        scBuilderSetNameMethod?.invoke(inputBuilder, "FuckAIOS-WrInput#$taskId")
-        scBuilderSetContainerLayerMethod?.invoke(inputBuilder)
-        scBuilderSetCallsiteMethod?.invoke(inputBuilder, "FuckAIOS.ServerCaptionInput")
-        val inputSc = scBuilderBuildMethod?.invoke(inputBuilder) as? SurfaceControl ?: run {
-            disposeInputChannel(ims, inputChannel, inputToken, inputReceiver)
-            return null
-        }
+        try {
+            // 1. Real InputChannel + draining receiver so InputDispatcher tracks touch gestures
+            //    and TaskPositioningController can transferTouchGesture() to TaskPositioner!
+            val inputChannel = imsCreateInputChannelMethod?.invoke(ims, "FuckAIOS-WrInput#$taskId") ?: return null
+            val inputToken = inputChannelGetTokenMethod?.invoke(inputChannel) as? IBinder ?: run {
+                runCatching { inputChannelDisposeMethod?.invoke(inputChannel) }
+                return null
+            }
+            val listenerProxy = simpleReceiverListenerClass?.let { iface ->
+                Proxy.newProxyInstance(iface.classLoader, arrayOf(iface)) { _, method, _ ->
+                    if (method.name == "onInputEvent") true else null
+                }
+            }
+            val inputReceiver = if (listenerProxy != null) {
+                runCatching {
+                    simpleReceiverCtor?.newInstance(inputChannel, animHandler.looper, choreographer, listenerProxy)
+                }.getOrNull()
+            } else {
+                null
+            }
+            if (inputReceiver == null) {
+                runCatching { imsRemoveInputChannelMethod?.invoke(ims, inputToken) }
+                runCatching { inputChannelDisposeMethod?.invoke(inputChannel) }
+                return null
+            }
+            rollback.add { disposeInputChannel(ims, animHandler, inputChannel, inputToken, inputReceiver) }
 
-        // 3. BLAST layer for the top caption bar (normal mode only)
-        val captionBuilder = taskMakeSurfaceMethod?.invoke(task) ?: run {
-            inputSc.release()
-            disposeInputChannel(ims, inputChannel, inputToken, inputReceiver)
-            return null
-        }
-        scBuilderSetParentMethod?.invoke(captionBuilder, parentSurface)
-        scBuilderSetNameMethod?.invoke(captionBuilder, "FuckAIOS-WrCaption#$taskId")
-        scBuilderSetBlastLayerMethod?.invoke(captionBuilder)
-        scBuilderSetFormatMethod?.invoke(captionBuilder, PixelFormat.TRANSLUCENT)
-        scBuilderSetCallsiteMethod?.invoke(captionBuilder, "FuckAIOS.ServerCaptionVisual")
-        val captionSc = scBuilderBuildMethod?.invoke(captionBuilder) as? SurfaceControl ?: run {
-            inputSc.release()
-            disposeInputChannel(ims, inputChannel, inputToken, inputReceiver)
-            return null
-        }
-        val captionBbq = blastQueueCtor?.newInstance("FuckAIOS-WrCaption#$taskId", true) ?: run {
-            captionSc.release()
-            inputSc.release()
-            disposeInputChannel(ims, inputChannel, inputToken, inputReceiver)
-            return null
-        }
-        blastQueueUpdateMethod?.invoke(captionBbq, captionSc, 1, 1, PixelFormat.RGBA_8888)
-        val captionSurface = blastQueueCreateSurfaceMethod?.invoke(captionBbq) as? Surface ?: run {
-            runCatching { blastQueueDestroyMethod?.invoke(captionBbq) }
-            captionSc.release()
-            inputSc.release()
-            disposeInputChannel(ims, inputChannel, inputToken, inputReceiver)
-            return null
-        }
+            // 2. Container layer for touch absorption (zero buffer, exact crop hit area)
+            val inputBuilder = taskMakeSurfaceMethod?.invoke(task) ?: return abort()
+            scBuilderSetParentMethod?.invoke(inputBuilder, parentSurface)
+            scBuilderSetNameMethod?.invoke(inputBuilder, "FuckAIOS-WrInput#$taskId")
+            scBuilderSetContainerLayerMethod?.invoke(inputBuilder)
+            scBuilderSetCallsiteMethod?.invoke(inputBuilder, "FuckAIOS.ServerCaptionInput")
+            val inputSc = scBuilderBuildMethod?.invoke(inputBuilder) as? SurfaceControl ?: return abort()
+            rollback.add { inputSc.release() }
 
-        // 4. Container host + half-res BLAST layer for full-window borders (hang & drag/resize/close).
-        //    Scaling is applied on borderContainerSc so BLASTBufferQueue's destinationFrame on borderSc
-        //    can never overwrite our matrix back to identity!
-        val borderHostBuilder = taskMakeSurfaceMethod?.invoke(task) ?: run {
-            captionSurface.release()
-            runCatching { blastQueueDestroyMethod?.invoke(captionBbq) }
-            captionSc.release()
-            inputSc.release()
-            disposeInputChannel(ims, inputChannel, inputToken, inputReceiver)
-            return null
-        }
-        scBuilderSetParentMethod?.invoke(borderHostBuilder, parentSurface)
-        scBuilderSetNameMethod?.invoke(borderHostBuilder, "FuckAIOS-WrBorderHost#$taskId")
-        scBuilderSetContainerLayerMethod?.invoke(borderHostBuilder)
-        scBuilderSetCallsiteMethod?.invoke(borderHostBuilder, "FuckAIOS.ServerBorderHost")
-        val borderContainerSc = scBuilderBuildMethod?.invoke(borderHostBuilder) as? SurfaceControl ?: run {
-            captionSurface.release()
-            runCatching { blastQueueDestroyMethod?.invoke(captionBbq) }
-            captionSc.release()
-            inputSc.release()
-            disposeInputChannel(ims, inputChannel, inputToken, inputReceiver)
-            return null
-        }
+            // 3. BLAST layer for the top caption bar (normal mode only)
+            val captionBuilder = taskMakeSurfaceMethod?.invoke(task) ?: return abort()
+            scBuilderSetParentMethod?.invoke(captionBuilder, parentSurface)
+            scBuilderSetNameMethod?.invoke(captionBuilder, "FuckAIOS-WrCaption#$taskId")
+            scBuilderSetBlastLayerMethod?.invoke(captionBuilder)
+            scBuilderSetFormatMethod?.invoke(captionBuilder, PixelFormat.TRANSLUCENT)
+            scBuilderSetCallsiteMethod?.invoke(captionBuilder, "FuckAIOS.ServerCaptionVisual")
+            val captionSc = scBuilderBuildMethod?.invoke(captionBuilder) as? SurfaceControl ?: return abort()
+            rollback.add { captionSc.release() }
 
-        val borderBuilder = taskMakeSurfaceMethod?.invoke(task) ?: run {
-            borderContainerSc.release()
-            captionSurface.release()
-            runCatching { blastQueueDestroyMethod?.invoke(captionBbq) }
-            captionSc.release()
-            inputSc.release()
-            disposeInputChannel(ims, inputChannel, inputToken, inputReceiver)
-            return null
-        }
-        scBuilderSetParentMethod?.invoke(borderBuilder, borderContainerSc)
-        scBuilderSetNameMethod?.invoke(borderBuilder, "FuckAIOS-WrBorder#$taskId")
-        scBuilderSetBlastLayerMethod?.invoke(borderBuilder)
-        scBuilderSetFormatMethod?.invoke(borderBuilder, PixelFormat.TRANSLUCENT)
-        scBuilderSetCallsiteMethod?.invoke(borderBuilder, "FuckAIOS.ServerBorderVisual")
-        val borderSc = scBuilderBuildMethod?.invoke(borderBuilder) as? SurfaceControl ?: run {
-            borderContainerSc.release()
-            captionSurface.release()
-            runCatching { blastQueueDestroyMethod?.invoke(captionBbq) }
-            captionSc.release()
-            inputSc.release()
-            disposeInputChannel(ims, inputChannel, inputToken, inputReceiver)
-            return null
-        }
-        val borderBbq = blastQueueCtor?.newInstance("FuckAIOS-WrBorder#$taskId", true) ?: run {
-            borderSc.release()
-            borderContainerSc.release()
-            captionSurface.release()
-            runCatching { blastQueueDestroyMethod?.invoke(captionBbq) }
-            captionSc.release()
-            inputSc.release()
-            disposeInputChannel(ims, inputChannel, inputToken, inputReceiver)
-            return null
-        }
-        blastQueueUpdateMethod?.invoke(borderBbq, borderSc, 1, 1, PixelFormat.RGBA_8888)
-        val borderSurface = blastQueueCreateSurfaceMethod?.invoke(borderBbq) as? Surface ?: run {
-            runCatching { blastQueueDestroyMethod?.invoke(borderBbq) }
-            borderSc.release()
-            borderContainerSc.release()
-            captionSurface.release()
-            runCatching { blastQueueDestroyMethod?.invoke(captionBbq) }
-            captionSc.release()
-            inputSc.release()
-            disposeInputChannel(ims, inputChannel, inputToken, inputReceiver)
-            return null
-        }
+            val captionBbq = blastQueueCtor?.newInstance("FuckAIOS-WrCaption#$taskId", true) ?: return abort()
+            rollback.add { blastQueueDestroyMethod?.invoke(captionBbq) }
+            blastQueueUpdateMethod?.invoke(captionBbq, captionSc, 1, 1, PixelFormat.RGBA_8888)
+            val captionSurface = blastQueueCreateSurfaceMethod?.invoke(captionBbq) as? Surface ?: return abort()
+            rollback.add { captionSurface.release() }
 
-        return CaptionOverlay(
-            taskId = taskId,
-            parentSurface = parentSurface,
-            ims = ims,
-            inputChannel = inputChannel,
-            inputToken = inputToken,
-            inputReceiver = inputReceiver,
-            inputSurfaceControl = inputSc,
-            captionSurfaceControl = captionSc,
-            captionBlastQueue = captionBbq,
-            captionSurface = captionSurface,
-            borderContainerSurfaceControl = borderContainerSc,
-            borderSurfaceControl = borderSc,
-            borderBlastQueue = borderBbq,
-            borderSurface = borderSurface,
-        )
+            // 4. Container host + half-res BLAST layer for full-window borders (hang & drag/resize/close).
+            //    Scaling is applied on borderContainerSc so BLASTBufferQueue's destinationFrame on borderSc
+            //    can never overwrite our matrix back to identity!
+            val borderHostBuilder = taskMakeSurfaceMethod?.invoke(task) ?: return abort()
+            scBuilderSetParentMethod?.invoke(borderHostBuilder, parentSurface)
+            scBuilderSetNameMethod?.invoke(borderHostBuilder, "FuckAIOS-WrBorderHost#$taskId")
+            scBuilderSetContainerLayerMethod?.invoke(borderHostBuilder)
+            scBuilderSetCallsiteMethod?.invoke(borderHostBuilder, "FuckAIOS.ServerBorderHost")
+            val borderContainerSc = scBuilderBuildMethod?.invoke(borderHostBuilder) as? SurfaceControl
+                ?: return abort()
+            rollback.add { borderContainerSc.release() }
+
+            val borderBuilder = taskMakeSurfaceMethod?.invoke(task) ?: return abort()
+            scBuilderSetParentMethod?.invoke(borderBuilder, borderContainerSc)
+            scBuilderSetNameMethod?.invoke(borderBuilder, "FuckAIOS-WrBorder#$taskId")
+            scBuilderSetBlastLayerMethod?.invoke(borderBuilder)
+            scBuilderSetFormatMethod?.invoke(borderBuilder, PixelFormat.TRANSLUCENT)
+            scBuilderSetCallsiteMethod?.invoke(borderBuilder, "FuckAIOS.ServerBorderVisual")
+            val borderSc = scBuilderBuildMethod?.invoke(borderBuilder) as? SurfaceControl ?: return abort()
+            rollback.add { borderSc.release() }
+
+            val borderBbq = blastQueueCtor?.newInstance("FuckAIOS-WrBorder#$taskId", true) ?: return abort()
+            rollback.add { blastQueueDestroyMethod?.invoke(borderBbq) }
+            blastQueueUpdateMethod?.invoke(borderBbq, borderSc, 1, 1, PixelFormat.RGBA_8888)
+            val borderSurface = blastQueueCreateSurfaceMethod?.invoke(borderBbq) as? Surface ?: return abort()
+
+            return CaptionOverlay(
+                taskId = taskId,
+                parentSurface = parentSurface,
+                ims = ims,
+                animHandler = animHandler,
+                inputChannel = inputChannel,
+                inputToken = inputToken,
+                inputReceiver = inputReceiver,
+                inputSurfaceControl = inputSc,
+                captionSurfaceControl = captionSc,
+                captionBlastQueue = captionBbq,
+                captionSurface = captionSurface,
+                borderContainerSurfaceControl = borderContainerSc,
+                borderSurfaceControl = borderSc,
+                borderBlastQueue = borderBbq,
+                borderSurface = borderSurface,
+            )
+        } catch (_: Throwable) {
+            return abort()
+        }
     }
 
     private fun disposeInputChannel(
         ims: Any,
+        animHandler: Handler,
         inputChannel: Any,
         inputToken: IBinder,
         inputReceiver: Any,
     ) {
-        // Unregister from InputManagerService BEFORE closing receiver fd to avoid broken-channel noise
+        // Unregister from InputManagerService BEFORE closing receiver fd to avoid broken-channel noise.
         runCatching { imsRemoveInputChannelMethod?.invoke(ims, inputToken) }
-        runCatching { simpleReceiverDisposeMethod?.invoke(inputReceiver) }
-        runCatching { inputChannelDisposeMethod?.invoke(inputChannel) }
+        val disposeReceiver = Runnable {
+            runCatching { simpleReceiverDisposeMethod?.invoke(inputReceiver) }
+            runCatching { inputChannelDisposeMethod?.invoke(inputChannel) }
+        }
+        // SimpleBatchedInputEventReceiver.dispose touches its Choreographer/Looper state and
+        // must run on its owning Looper thread to avoid racing with in-flight input consumption.
+        if (Looper.myLooper() === animHandler.looper) {
+            disposeReceiver.run()
+        } else if (!runCatching { animHandler.post(disposeReceiver) }.getOrDefault(false)) {
+            disposeReceiver.run()
+        }
     }
 
-    private fun removeOverlay(taskId: Int, tx: SurfaceControl.Transaction?, resetParentBounds: Rect? = null) {
+    private fun removeOverlay(taskId: Int, tx: SurfaceControl.Transaction?) {
         val overlay = overlays.remove(taskId) ?: return
-        overlay.destroy(tx, resetParentBounds)
+        overlay.destroy(tx)
     }
 
     private fun removeOverlayImmediate(taskId: Int) {
         val overlay = overlays.remove(taskId) ?: return
         runCatching {
-            val tx = SurfaceControl.Transaction()
-            overlay.destroy(tx)
-            tx.apply()
+            SurfaceControl.Transaction().use { tx ->
+                overlay.destroy(tx)
+                tx.apply()
+            }
         }.onFailure {
             runCatching { overlay.destroy(null) }
         }
@@ -1460,22 +1438,20 @@ class ManageFreeformCaptionHook : SystemServerHook {
                 if (ok || !isEnabled(context) || overlays.isEmpty()) {
                     return@Hooker ok
                 }
+                val isDragDrop = (chain.getArg(2) as? Boolean) ?: false
+                if (isDragDrop) {
+                    return@Hooker false
+                }
+                val preferredId = lastDraggingTaskId.takeIf { it != -1 } ?: activeTaskId
+                if (preferredId == -1) {
+                    return@Hooker false
+                }
                 val fromToken = chain.getArg(0) as? IBinder
                 val toToken = chain.getArg(1) as? IBinder ?: return@Hooker false
-                val isDragDrop = (chain.getArg(2) as? Boolean) ?: false
 
-                // Try preferred dragging overlay first, then any remaining active overlays
-                val preferredId = lastDraggingTaskId.takeIf { it != -1 } ?: activeTaskId
                 val preferred = overlays[preferredId]
                 if (preferred != null && preferred.inputToken != fromToken) {
-                    val retry = (chain.proceed(arrayOf(preferred.inputToken, toToken, isDragDrop)) as? Boolean) ?: false
-                    if (retry) {
-                        return@Hooker true
-                    }
-                }
-                for (overlay in overlays.values) {
-                    if (overlay === preferred || overlay.inputToken == fromToken) continue
-                    val retry = (chain.proceed(arrayOf(overlay.inputToken, toToken, isDragDrop)) as? Boolean) ?: false
+                    val retry = (chain.proceed(arrayOf(preferred.inputToken, toToken, false)) as? Boolean) ?: false
                     if (retry) {
                         return@Hooker true
                     }
@@ -1605,6 +1581,9 @@ class ManageFreeformCaptionHook : SystemServerHook {
                 val wasDragging = dragStarted
                 val isDoubleTapArmed = hangDoubleTapArmed
                 resetActivePointer()
+                if (!wasDragging) {
+                    lastDraggingTaskId = -1
+                }
                 if (task == null || zone == TouchZone.NONE) return false
 
                 if (zone == TouchZone.CAPTION_DRAG) {
@@ -1640,8 +1619,12 @@ class ManageFreeformCaptionHook : SystemServerHook {
             MotionEvent.ACTION_CANCEL -> {
                 val task = activeTaskRef?.get()
                 val zone = activeZone
+                val wasDragging = dragStarted
                 val hadActive = zone != TouchZone.NONE
                 resetActivePointer()
+                if (!wasDragging) {
+                    lastDraggingTaskId = -1
+                }
                 if (task != null && zone == TouchZone.CAPTION_DRAG) {
                     dispatchTouchTaskAnimation(listener, task, start = false)
                 }
@@ -1775,6 +1758,7 @@ class ManageFreeformCaptionHook : SystemServerHook {
         rawX: Float,
         rawY: Float,
     ) {
+        val draggingId = lastDraggingTaskId
         runCatching {
             val wms = tapListenerServiceField?.get(listener) ?: return
             val handler = wmsHandlerField?.get(wms) as? Handler ?: return
@@ -1782,14 +1766,20 @@ class ManageFreeformCaptionHook : SystemServerHook {
             val lock = wmsGlobalLockField?.get(wms) ?: return
 
             handler.post {
-                runCatching {
-                    val client = synchronized(lock) {
-                        val win = taskTopVisibleAppMainWindowMethod?.invoke(task) ?: return@synchronized null
-                        windowStateClientField?.get(win)
-                    } ?: return@runCatching
-                    posCtrlStartMovingTaskMethod?.invoke(posCtrl, client, rawX, rawY)
-                }.onFailure { tr ->
-                    context.logW("failed to start freeform drag", tr)
+                try {
+                    runCatching {
+                        val client = synchronized(lock) {
+                            val win = taskTopVisibleAppMainWindowMethod?.invoke(task) ?: return@synchronized null
+                            windowStateClientField?.get(win)
+                        } ?: return@runCatching
+                        posCtrlStartMovingTaskMethod?.invoke(posCtrl, client, rawX, rawY)
+                    }.onFailure { tr ->
+                        context.logW("failed to start freeform drag", tr)
+                    }
+                } finally {
+                    if (lastDraggingTaskId == draggingId) {
+                        lastDraggingTaskId = -1
+                    }
                 }
             }
         }
@@ -1807,7 +1797,9 @@ class ManageFreeformCaptionHook : SystemServerHook {
             val atm = wmsAtmServiceField?.get(wms) ?: return
             val ctx = atmContextField?.get(atm) as? Context ?: return
             val handler = wmsHandlerField?.get(wms) as? Handler ?: return
+            val lock = wmsGlobalLockField?.get(wms) ?: return
             if (taskId == -1) return
+            lastWmsHandler = handler
 
             cancelPendingHangSingleTap(listener)
             if (isDoubleTap) {
@@ -1820,11 +1812,13 @@ class ManageFreeformCaptionHook : SystemServerHook {
                 val exitRunnable = Runnable {
                     pendingSingleTapExit = null
                     runCatching {
-                        if (!isTaskActiveManagedWr(context, task) || !isTaskInHangState(ctx, task)) {
-                            return@runCatching
+                        synchronized(lock) {
+                            if (!isTaskActiveManagedWr(context, task) || !isTaskInHangState(ctx, task)) {
+                                return@synchronized
+                            }
+                            val topActivity = getTopActivity(task) ?: return@synchronized
+                            modifierPerformExitHangMethod?.invoke(null, ctx, topActivity, wms)
                         }
-                        val topActivity = getTopActivity(task) ?: return@runCatching
-                        modifierPerformExitHangMethod?.invoke(null, ctx, topActivity, wms)
                     }.onFailure { tr ->
                         context.logW("failed to exit hang state on tap", tr)
                     }
@@ -1859,10 +1853,13 @@ class ManageFreeformCaptionHook : SystemServerHook {
     }
 
     private fun isOriginalForceSupport(packageName: String): Boolean {
+        originalForceSupportCache[packageName]?.let { return it }
         val invoker = isForceSupportOriginInvoker ?: return false
-        return runCatching {
+        val result = runCatching {
             (invoker.invoke(null, packageName) as? Boolean) ?: false
         }.getOrDefault(false)
+        originalForceSupportCache[packageName] = result
+        return result
     }
 
     private fun isGeckoBrowserActivity(info: ActivityInfo): Boolean {
@@ -2156,6 +2153,7 @@ class ManageFreeformCaptionHook : SystemServerHook {
         val taskId: Int,
         val parentSurface: SurfaceControl,
         val ims: Any,
+        val animHandler: Handler,
         val inputChannel: Any,
         val inputToken: IBinder,
         val inputReceiver: Any,
@@ -2194,6 +2192,16 @@ class ManageFreeformCaptionHook : SystemServerHook {
         private var lastInputHangMode: Boolean? = null
         private var cachedInputHandle: Any? = null
 
+        private var lastAppliedVisible: Boolean = false
+        private var lastAppliedW: Int = -1
+        private var lastAppliedCaptionH: Int = -1
+        private var lastAppliedShowBorder: Boolean = false
+        private var lastAppliedBorderSx: Float = -1f
+        private var lastAppliedBorderSy: Float = -1f
+        private var lastAppliedInputH: Int = -1
+        private var lastAppliedInputHandle: Any? = null
+
+        @Volatile
         private var destroyed: Boolean = false
 
         fun isValid(): Boolean =
@@ -2205,6 +2213,7 @@ class ManageFreeformCaptionHook : SystemServerHook {
                 captionSurface.isValid &&
                 borderSurface.isValid
 
+        @Synchronized
         fun sync(
             ctx: Context,
             transactions: List<SurfaceControl.Transaction>,
@@ -2222,11 +2231,14 @@ class ManageFreeformCaptionHook : SystemServerHook {
 
             // 0. Hide caption, border, and input blocker immediately during freeform -> fullscreen zoom animation
             if (isFullscreenAnim) {
-                for (tx in transactions) {
-                    tx.setVisibility(captionSurfaceControl, false)
-                    tx.setVisibility(borderContainerSurfaceControl, false)
-                    tx.setVisibility(borderSurfaceControl, false)
-                    tx.setVisibility(inputSurfaceControl, false)
+                if (lastAppliedVisible || transactions.size > 1) {
+                    for (tx in transactions) {
+                        tx.setVisibility(captionSurfaceControl, false)
+                        tx.setVisibility(borderContainerSurfaceControl, false)
+                        tx.setVisibility(borderSurfaceControl, false)
+                        tx.setVisibility(inputSurfaceControl, false)
+                    }
+                    lastAppliedVisible = false
                 }
                 return
             }
@@ -2234,10 +2246,11 @@ class ManageFreeformCaptionHook : SystemServerHook {
             // 1. Top caption bar layer (native DecorCaptionViewWr keeps the caption bar visible in hang mode
             //    and only hides its buttons + drag handle)
             val showControls = !isHang
+            val focusChanged = showControls && lastCaptionFocused != isFocused
             val needCaptionRedraw = lastCaptionW != width ||
                 lastCaptionH != captionHeight ||
                 lastCaptionBgColor != captionBgColor ||
-                lastCaptionFocused != isFocused ||
+                focusChanged ||
                 lastCaptionShowControls != showControls
             if (needCaptionRedraw) {
                 blastQueueUpdateMethod?.invoke(
@@ -2253,8 +2266,9 @@ class ManageFreeformCaptionHook : SystemServerHook {
                 lastCaptionBgColor = captionBgColor
                 lastCaptionFocused = isFocused
                 lastCaptionShowControls = showControls
+            } else if (!showControls && lastCaptionFocused != isFocused) {
+                lastCaptionFocused = isFocused
             }
-            val captionCrop = Rect(0, 0, width, captionHeight)
 
             // 2. Full-window rounded border layer (normal / hang / drag-resize / hang-close highlight)
             val borderFullH = height.coerceAtLeast(1)
@@ -2305,7 +2319,6 @@ class ManageFreeformCaptionHook : SystemServerHook {
 
             // 3. Input container layer (real InputChannel for touch absorption & transferTouchGesture)
             val inputH = if (isHang) borderFullH else captionHeight
-            val inputCrop = Rect(0, 0, width, inputH)
             if (cachedInputHandle == null || lastInputDisplayId != displayId || lastInputHangMode != isHang) {
                 val tag = if (isHang) "FuckAIOS-WrHang#$taskId" else "FuckAIOS-WrCaption#$taskId"
                 cachedInputHandle = createTransferableInputWindowHandle(tag, displayId, inputToken)
@@ -2313,6 +2326,24 @@ class ManageFreeformCaptionHook : SystemServerHook {
                 lastInputHangMode = isHang
             }
             val inputHandle = cachedInputHandle
+
+            // Skip redundant SurfaceControl/InputWindowInfo transaction mutations on steady-state
+            // drag/animation frames (single updateSurfaceMatrixWR transaction) when nothing changed.
+            val txStateDirty = transactions.size > 1 ||
+                !lastAppliedVisible ||
+                lastAppliedW != width ||
+                lastAppliedCaptionH != captionHeight ||
+                lastAppliedShowBorder != showBorder ||
+                lastAppliedBorderSx != borderSx ||
+                lastAppliedBorderSy != borderSy ||
+                lastAppliedInputH != inputH ||
+                lastAppliedInputHandle !== inputHandle
+            if (!txStateDirty) {
+                return
+            }
+
+            val captionCrop = Rect(0, 0, width, captionHeight)
+            val inputCrop = Rect(0, 0, width, inputH)
 
             // Apply consistent SurfaceControl state across every target transaction (immediate + WM sync/pending)
             // so deferred WM transactions can never clobber an immediate state transition 7ms later!
@@ -2342,9 +2373,19 @@ class ManageFreeformCaptionHook : SystemServerHook {
                 }
                 tx.setVisibility(inputSurfaceControl, true)
             }
+
+            lastAppliedVisible = true
+            lastAppliedW = width
+            lastAppliedCaptionH = captionHeight
+            lastAppliedShowBorder = showBorder
+            lastAppliedBorderSx = borderSx
+            lastAppliedBorderSy = borderSy
+            lastAppliedInputH = inputH
+            lastAppliedInputHandle = inputHandle
         }
 
-        fun destroy(tx: SurfaceControl.Transaction?, resetParentBounds: Rect? = null) {
+        @Synchronized
+        fun destroy(tx: SurfaceControl.Transaction?) {
             if (destroyed) return
             destroyed = true
             if (tx != null) {
@@ -2369,7 +2410,7 @@ class ManageFreeformCaptionHook : SystemServerHook {
             runCatching { blastQueueDestroyMethod?.invoke(captionBlastQueue) }
             runCatching { captionSurfaceControl.release() }
             runCatching { inputSurfaceControl.release() }
-            disposeInputChannel(ims, inputChannel, inputToken, inputReceiver)
+            disposeInputChannel(ims, animHandler, inputChannel, inputToken, inputReceiver)
         }
     }
 
@@ -2643,6 +2684,8 @@ class ManageFreeformCaptionHook : SystemServerHook {
             "com.android.systemui",
             "com.zte.mifavor.launcher",
             "com.android.launcher3",
+            "com.zte.floatassist",
+            "com.zte.mfvkeyguard",
             "com.android.inputmethod.latin",
             "com.google.android.inputmethod.latin",
             "com.sohu.inputmethod.sogou",

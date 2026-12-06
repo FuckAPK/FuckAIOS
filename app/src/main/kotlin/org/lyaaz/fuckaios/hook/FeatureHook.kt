@@ -79,16 +79,16 @@ class HotReloadHookRegistry(
         }
     }
 
-    fun claimMatchingHandle(fullId: String, executable: Executable): HookHandle? {
+    fun findMatchingHandle(fullId: String, executable: Executable): HookHandle? {
         if (apiVersion < XposedInterface.API_102) {
             return null
         }
         val existing = remainingById[fullId] ?: return null
-        if (existing.executable != executable) {
-            return null
-        }
+        return if (existing.executable == executable) existing else null
+    }
+
+    fun consumeHandle(fullId: String) {
         remainingById.remove(fullId)
-        return existing
     }
 
     fun unhookRemaining(module: XposedInterface) {
@@ -145,11 +145,18 @@ sealed class BaseHookContext(
         val fullId = "$featureName:$localId"
         val supportsApi102 = module.apiVersion >= XposedInterface.API_102
         if (supportsApi102 && hotReloadRegistry != null) {
-            val oldHandle = hotReloadRegistry.claimMatchingHandle(fullId, executable)
+            val oldHandle = hotReloadRegistry.findMatchingHandle(fullId, executable)
             if (oldHandle != null) {
                 val replaced = oldHandle.replaceHook(hooker)
+                hotReloadRegistry.consumeHandle(fullId)
+                HookDispatcher.recordHandle(fullId, executable, replaced)
                 logI("hot-replaced hook [$fullId] on ${executable.declaringClass.simpleName}.${executable.name}")
                 return replaced
+            }
+        } else {
+            val existing = HookDispatcher.findRecordedHandle(fullId, executable)
+            if (existing != null) {
+                return existing
             }
         }
 
@@ -159,7 +166,9 @@ sealed class BaseHookContext(
         if (supportsApi102) {
             builder.setId(fullId)
         }
-        return builder.intercept(hooker)
+        return builder.intercept(hooker).also { handle ->
+            HookDispatcher.recordHandle(fullId, executable, handle)
+        }
     }
 
     fun logI(message: String) {

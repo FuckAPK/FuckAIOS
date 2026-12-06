@@ -69,18 +69,18 @@ class MainHook : XposedModule() {
             applicationInfo = param.applicationInfo,
             isFirstPackage = param.isFirstPackage,
         )
-        loadedPackages.compute(param.packageName) { _, existing ->
+        val effective = loadedPackages.compute(param.packageName) { _, existing ->
             when {
                 existing == null -> snapshot
                 existing.isFirstPackage && !snapshot.isFirstPackage -> existing
                 hasNonEmptyDexPath(existing.classLoader) && !hasNonEmptyDexPath(snapshot.classLoader) -> existing
                 else -> snapshot
             }
-        }
+        } ?: snapshot
         HookDispatcher.dispatchPackageReady(
             module = this,
             processName = processName,
-            snapshot = loadedPackages[param.packageName] ?: snapshot,
+            snapshot = effective,
             config = moduleConfig,
         )
     }

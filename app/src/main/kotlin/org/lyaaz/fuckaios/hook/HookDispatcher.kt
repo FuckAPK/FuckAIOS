@@ -3,8 +3,12 @@ package org.lyaaz.fuckaios.hook
 import android.util.Log
 import io.github.libxposed.api.XposedInterface
 import org.lyaaz.fuckaios.config.ModuleConfig
+import java.lang.reflect.Executable
+import java.util.concurrent.ConcurrentHashMap
 
 object HookDispatcher {
+
+    private val recordedHandles = ConcurrentHashMap<Pair<String, Executable>, XposedInterface.HookHandle>()
 
     private val systemServerHooks: List<SystemServerHook> = listOf(
         DisableStrongAuthTimeoutHook(),
@@ -21,6 +25,14 @@ object HookDispatcher {
         FixFreeformCaptionHook(),
         KeepHighPowerAlertOnUpdateHook(),
     )
+
+    fun findRecordedHandle(fullId: String, executable: Executable): XposedInterface.HookHandle? {
+        return recordedHandles[fullId to executable]
+    }
+
+    fun recordHandle(fullId: String, executable: Executable, handle: XposedInterface.HookHandle) {
+        recordedHandles[fullId to executable] = handle
+    }
 
     fun dispatchSystemServer(
         module: XposedInterface,
@@ -101,6 +113,7 @@ object HookDispatcher {
     }
 
     fun onUnload(module: XposedInterface) {
+        recordedHandles.clear()
         for (hook in systemServerHooks) {
             runCatching { hook.onUnload() }.onFailure { tr ->
                 ModuleLog.log(module, Log.WARN, "[${hook.name}] error during onUnload", tr)

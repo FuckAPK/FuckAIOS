@@ -54,7 +54,10 @@ class DisableGameLaunchAutoCleanHook : PackageHook {
             executable = startCleanMethod,
             localId = "gameassist_clean_controller_start_clean",
             hooker = XposedInterface.Hooker { chain ->
-                if (context.isFeatureEnabled(Feature.GAME_MODE_AUTO_CLEANUP) && inLaunchTips.get() == true) {
+                if (!context.isFeatureEnabled(Feature.GAME_MODE_AUTO_CLEANUP)) {
+                    return@Hooker chain.proceed()
+                }
+                if (inLaunchTips.get() == true) {
                     context.logI("blocked automatic background cleanup on game launch (GameAssistLaunchTips.showTips)")
                     return@Hooker null
                 }
