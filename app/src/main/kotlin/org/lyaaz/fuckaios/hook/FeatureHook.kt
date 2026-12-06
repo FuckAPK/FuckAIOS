@@ -30,6 +30,7 @@ object ModuleLog {
 interface SystemServerHook {
     val name: String
     fun hook(context: SystemServerHookContext)
+    fun onUnload() {}
 }
 
 interface PackageHook {
@@ -46,6 +47,7 @@ interface PackageHook {
     }
 
     fun hook(context: PackageHookContext)
+    fun onUnload() {}
 }
 
 data class LoadedPackageSnapshot(

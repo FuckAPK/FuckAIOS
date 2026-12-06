@@ -94,6 +94,7 @@ class MainHook : XposedModule() {
             )
             return false
         }
+        HookDispatcher.onUnload(this)
         moduleConfig.detach()
         param.setSavedInstanceState(buildCrossClassLoaderState())
         ModuleLog.log(

@@ -11,6 +11,7 @@ object HookDispatcher {
         DisablePackageInstallerHijackHook(),
         DisableGameModeBgCleanupHook(),
         FixFreeformCompatHook(),
+        ManageFreeformCaptionHook(),
     )
 
     private val packageHooks: List<PackageHook> = listOf(
@@ -94,6 +95,19 @@ object HookDispatcher {
                         "($mode, pkg=${snapshot.packageName}, process=$processName)",
                     tr,
                 )
+            }
+        }
+    }
+
+    fun onUnload(module: XposedInterface) {
+        for (hook in systemServerHooks) {
+            runCatching { hook.onUnload() }.onFailure { tr ->
+                ModuleLog.log(module, Log.WARN, "[${hook.name}] error during onUnload", tr)
+            }
+        }
+        for (hook in packageHooks) {
+            runCatching { hook.onUnload() }.onFailure { tr ->
+                ModuleLog.log(module, Log.WARN, "[${hook.name}] error during onUnload", tr)
             }
         }
     }
