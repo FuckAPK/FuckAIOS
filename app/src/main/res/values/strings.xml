@@ -33,7 +33,7 @@
     <string name="pref_freeform_compat_summary">Unlock the freeform whitelist and preserve native screen aspect ratio for force-unlocked unresizeable apps.</string>
 
     <string name="pref_freeform_caption_title">System-Managed Freeform Caption Bar</string>
-    <string name="pref_freeform_caption_summary">Host the freeform caption bar in system_server for force-unlocked unresizeable apps to prevent broken buttons and GL context loss without per-app scope.</string>
+    <string name="pref_freeform_caption_summary">Host the freeform caption bar in system_server for force-unlocked unresizeable apps and Firefox/Gecko browsers to prevent broken buttons, GL context loss, and transparent WebRender views without per-app scope.</string>
 
     <string name="settings_footer">v%1$s · %2$s\nChanges take effect immediately</string>
 </resources>

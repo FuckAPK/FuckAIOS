@@ -582,7 +582,7 @@ class ManageFreeformCaptionHook : SystemServerHook {
                     return@Hooker chain.proceed()
                 }
                 val activityRecord = chain.getArg(0)
-                if (isManagedActivity(activityRecord)) {
+                if (isManagedActivity(context, activityRecord)) {
                     logOnce(context, activityRecord, "suppressed client _WindowReply state push")
                     return@Hooker false
                 }
@@ -637,7 +637,7 @@ class ManageFreeformCaptionHook : SystemServerHook {
     ) {
         runCatching {
             val info = launchItemInfoField?.get(launchItem) as? ActivityInfo ?: return
-            if (!isManagedActivityInfo(info)) return
+            if (!isManagedActivityInfo(context, info)) return
             val intent = launchItemIntentField?.get(launchItem) as? Intent ?: return
             val id = intent.identifier ?: return
             if (!id.endsWith(WR_SUFFIX)) return
@@ -668,7 +668,7 @@ class ManageFreeformCaptionHook : SystemServerHook {
                     val ws = chain.thisObject
                     val frames = chain.getArg(0)
                     if (ws != null && frames != null) {
-                        adjustWindowFramesForCaption(ws, frames)
+                        adjustWindowFramesForCaption(context, ws, frames)
                     }
                 }
                 chain.proceed()
@@ -692,7 +692,11 @@ class ManageFreeformCaptionHook : SystemServerHook {
         }
     }
 
-    private fun adjustWindowFramesForCaption(windowState: Any, clientFrames: Any) {
+    private fun adjustWindowFramesForCaption(
+        context: SystemServerHookContext,
+        windowState: Any,
+        clientFrames: Any,
+    ) {
         runCatching {
             val isChild = (windowStateIsChildField?.getBoolean(windowState)) ?: false
             if (isChild) return
@@ -704,7 +708,7 @@ class ManageFreeformCaptionHook : SystemServerHook {
             }
             val task = windowStateTaskMethod?.invoke(windowState) ?: return
             val rootTask = taskGetRootTaskMethod?.invoke(task) ?: task
-            if (!isTaskActiveManagedWr(rootTask)) return
+            if (!isTaskActiveManagedWr(context, rootTask)) return
 
             // Reserve the top caption strip in BOTH normal and hang modes so the app window
             // always stays at exact fullscreen aspect ratio (no top/bottom black bars in hang mode;
@@ -826,7 +830,7 @@ class ManageFreeformCaptionHook : SystemServerHook {
                 if (isEnabled(context)) {
                     val ar = chain.getArg(0)
                     val active = (chain.getArg(1) as? Boolean) ?: false
-                    if (isManagedActivity(ar)) {
+                    if (isManagedActivity(context, ar)) {
                         updateHighlightForActivity(context, ar, isHangClose = false, active = active)
                         return@Hooker true
                     }
@@ -847,7 +851,7 @@ class ManageFreeformCaptionHook : SystemServerHook {
                 if (isEnabled(context)) {
                     val ar = chain.getArg(0)
                     val active = (chain.getArg(1) as? Boolean) ?: false
-                    if (isManagedActivity(ar)) {
+                    if (isManagedActivity(context, ar)) {
                         updateHighlightForActivity(context, ar, isHangClose = true, active = active)
                         return@Hooker true
                     }
@@ -991,7 +995,7 @@ class ManageFreeformCaptionHook : SystemServerHook {
         val taskId = taskIdField?.getInt(rootTask) ?: return
         val taskSurface = taskSurfaceControlField?.get(rootTask) as? SurfaceControl
 
-        if (!isEnabled(context) || taskSurface == null || !isTaskActiveManagedWr(rootTask)) {
+        if (!isEnabled(context) || taskSurface == null || !isTaskActiveManagedWr(context, rootTask)) {
             val resetBounds = runCatching { taskGetBoundsMethod?.invoke(rootTask) as? Rect }.getOrNull()
             removeOverlay(taskId, transactions.firstOrNull(), resetBounds)
             return
@@ -1250,7 +1254,7 @@ class ManageFreeformCaptionHook : SystemServerHook {
                     val listener = chain.thisObject
                     val region = chain.getArg(0) as? Region
                     if (listener != null && region != null) {
-                        carveManagedTaskTouchRegions(listener, region)
+                        carveManagedTaskTouchRegions(context, listener, region)
                     }
                 }
                 chain.proceed()
@@ -1324,7 +1328,11 @@ class ManageFreeformCaptionHook : SystemServerHook {
         deoptimizeQuietly(context, displayContentClass, "updateTouchExcludeRegion")
     }
 
-    private fun carveManagedTaskTouchRegions(listener: Any, region: Region) {
+    private fun carveManagedTaskTouchRegions(
+        context: SystemServerHookContext,
+        listener: Any,
+        region: Region,
+    ) {
         runCatching {
             val dc = tapListenerDisplayContentField?.get(listener) ?: return
             val wms = tapListenerServiceField?.get(listener) ?: return
@@ -1334,7 +1342,7 @@ class ManageFreeformCaptionHook : SystemServerHook {
             val visibleTasks = dcGetVisibleWrTasksMethod?.invoke(dc) as? List<*> ?: return
             for (rawTask in visibleTasks) {
                 val rootTask = rawTask ?: continue
-                if (!isTaskActiveManagedWr(rootTask) || isTaskHiddenWr(rootTask)) continue
+                if (!isTaskActiveManagedWr(context, rootTask) || isTaskHiddenWr(rootTask)) continue
                 val surfRect = getTaskOnScreenRect(ctx, rootTask) ?: continue
                 val scale = getWrGlobalScaleForTask(ctx, rootTask)
                 val scaledCaptionH = (getCaptionHeightPx() * scale).roundToInt().coerceAtLeast(1)
@@ -1373,7 +1381,7 @@ class ManageFreeformCaptionHook : SystemServerHook {
         return when (action) {
             MotionEvent.ACTION_DOWN -> {
                 resetActivePointer()
-                val hit = hitTestManagedTask(listener, x, y) ?: return false
+                val hit = hitTestManagedTask(context, listener, x, y) ?: return false
                 activeTaskRef = WeakReference(hit.task)
                 activeTaskId = hit.taskId
                 activeZone = hit.zone
@@ -1474,7 +1482,12 @@ class ManageFreeformCaptionHook : SystemServerHook {
         val zone: TouchZone,
     )
 
-    private fun hitTestManagedTask(listener: Any, x: Float, y: Float): ManagedHit? {
+    private fun hitTestManagedTask(
+        context: SystemServerHookContext,
+        listener: Any,
+        x: Float,
+        y: Float,
+    ): ManagedHit? {
         return runCatching {
             val dc = tapListenerDisplayContentField?.get(listener) ?: return null
             val wms = tapListenerServiceField?.get(listener) ?: return null
@@ -1486,7 +1499,7 @@ class ManageFreeformCaptionHook : SystemServerHook {
                 val visibleTasks = dcGetVisibleWrTasksMethod?.invoke(dc) as? List<*> ?: return null
                 for (i in visibleTasks.size - 1 downTo 0) {
                     val rootTask = visibleTasks[i] ?: continue
-                    if (!isTaskActiveManagedWr(rootTask) || isTaskHiddenWr(rootTask)) continue
+                    if (!isTaskActiveManagedWr(context, rootTask) || isTaskHiddenWr(rootTask)) continue
                     val surfRect = getTaskOnScreenRect(ctx, rootTask) ?: continue
                     if (!surfRect.contains(x.toInt(), y.toInt())) continue
 
@@ -1574,7 +1587,7 @@ class ManageFreeformCaptionHook : SystemServerHook {
                 pendingSingleTapExit?.let { handler.removeCallbacks(it) }
                 val exitRunnable = Runnable {
                     runCatching {
-                        if (!isTaskActiveManagedWr(task) || !isTaskInHangState(ctx, task)) {
+                        if (!isTaskActiveManagedWr(context, task) || !isTaskInHangState(ctx, task)) {
                             return@runCatching
                         }
                         val topActivity = getTopActivity(task) ?: return@runCatching
@@ -1609,8 +1622,7 @@ class ManageFreeformCaptionHook : SystemServerHook {
     }
 
     private fun isEnabled(context: SystemServerHookContext): Boolean {
-        return context.isFeatureEnabled(Feature.FREEFORM_COMPAT) &&
-            context.isFeatureEnabled(Feature.FREEFORM_CAPTION)
+        return context.isFeatureEnabled(Feature.FREEFORM_CAPTION)
     }
 
     private fun isOriginalForceSupport(packageName: String): Boolean {
@@ -1620,24 +1632,60 @@ class ManageFreeformCaptionHook : SystemServerHook {
         }.getOrDefault(false)
     }
 
-    private fun isManagedActivityInfo(info: ActivityInfo?): Boolean {
+    private fun isGeckoBrowserActivity(info: ActivityInfo): Boolean {
+        val pkg = info.packageName
+        if (!pkg.isNullOrBlank()) {
+            if (pkg in GECKO_BROWSER_PACKAGES) return true
+            for (prefix in GECKO_BROWSER_PACKAGE_PREFIXES) {
+                if (pkg.startsWith(prefix)) return true
+            }
+        }
+        val className = info.name
+        if (!className.isNullOrBlank()) {
+            for (prefix in GECKO_ACTIVITY_CLASS_PREFIXES) {
+                if (className.startsWith(prefix)) return true
+            }
+        }
+        val targetActivity = info.targetActivity
+        if (!targetActivity.isNullOrBlank()) {
+            for (prefix in GECKO_ACTIVITY_CLASS_PREFIXES) {
+                if (targetActivity.startsWith(prefix)) return true
+            }
+        }
+        return false
+    }
+
+    private fun isManagedActivityInfo(
+        context: SystemServerHookContext,
+        info: ActivityInfo?,
+    ): Boolean {
         if (info == null) return false
+        val pkg = info.packageName
+        if (pkg.isNullOrBlank() || pkg in EXCLUDED_PACKAGES) return false
+        // Gecko/Firefox-family browsers use a cross-process SurfaceView compositor that disconnects
+        // and turns transparent when Nubia's DecorView.updateDecorCaptionStatus reparents mContentRoot.
+        if (isGeckoBrowserActivity(info)) return true
+        if (!context.isFeatureEnabled(Feature.FREEFORM_COMPAT)) return false
         val resizeMode = runCatching { activityInfoResizeModeField?.getInt(info) }
             .getOrNull() ?: return false
         if (resizeMode != RESIZE_MODE_UNRESIZEABLE) return false
-        val pkg = info.packageName
-        if (pkg.isNullOrBlank() || pkg in EXCLUDED_PACKAGES) return false
         return !isOriginalForceSupport(pkg)
     }
 
-    private fun isManagedActivity(activityRecord: Any?): Boolean {
+    private fun isManagedActivity(
+        context: SystemServerHookContext,
+        activityRecord: Any?,
+    ): Boolean {
         if (activityRecord == null) return false
         val info = runCatching { activityRecordInfoField?.get(activityRecord) as? ActivityInfo }
             .getOrNull() ?: return false
-        return isManagedActivityInfo(info)
+        return isManagedActivityInfo(context, info)
     }
 
-    private fun isTaskActiveManagedWr(task: Any?): Boolean {
+    private fun isTaskActiveManagedWr(
+        context: SystemServerHookContext,
+        task: Any?,
+    ): Boolean {
         if (task == null) return false
         val inFreeform = runCatching {
             (taskInFreeformMethod?.invoke(task) as? Boolean) ?: false
@@ -1647,7 +1695,7 @@ class ManageFreeformCaptionHook : SystemServerHook {
             (taskIsWrMethod?.invoke(task) as? Boolean) ?: false
         }.getOrDefault(false)
         if (!isWr) return false
-        return isManagedActivity(getTopActivity(task))
+        return isManagedActivity(context, getTopActivity(task))
     }
 
     private fun isTaskHiddenWr(task: Any): Boolean {
@@ -2200,6 +2248,28 @@ class ManageFreeformCaptionHook : SystemServerHook {
         const val INPUT_DISPATCH_TIMEOUT_MS = 5000L
         const val DOUBLE_TAP_MS = 280L
         const val DEFAULT_TOUCH_SLOP = 24.0
+
+        val GECKO_ACTIVITY_CLASS_PREFIXES = arrayOf(
+            "org.mozilla.fenix.",
+            "org.mozilla.focus.",
+            "org.mozilla.gecko.",
+            "org.mozilla.geckoview.",
+            "org.mozilla.reference.browser.",
+        )
+
+        val GECKO_BROWSER_PACKAGE_PREFIXES = arrayOf(
+            "org.mozilla.",
+            "net.waterfox.",
+            "org.ironfoxoss.",
+            "org.torproject.torbrowser",
+        )
+
+        val GECKO_BROWSER_PACKAGES = setOf(
+            "us.spotco.fennec_dos",
+            "io.github.forkmaintainers.iceraven",
+            "org.gnu.icecat",
+            "app.zen_browser.android",
+        )
 
         val EXCLUDED_PACKAGES = setOf(
             "android",

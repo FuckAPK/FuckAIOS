@@ -33,7 +33,7 @@
     <string name="pref_freeform_compat_summary">解除小窗应用白名单限制，并为强开的非缩放应用保持原生屏幕比例。</string>
 
     <string name="pref_freeform_caption_title">系统级托管小窗顶栏</string>
-    <string name="pref_freeform_caption_summary">由 system_server 接管强开非缩放应用的小窗顶栏，无需勾选目标应用作用域，同时避免按钮错位与切小窗丢贴图。</string>
+    <string name="pref_freeform_caption_summary">由 system_server 接管强开非缩放应用及 Firefox/Gecko 系浏览器的小窗顶栏，无需勾选目标应用作用域，同时避免按钮错位、丢贴图与网页界面透明。</string>
 
     <string name="settings_footer">v%1$s · %2$s\n开关更改即时生效，无需重启</string>
 </resources>
