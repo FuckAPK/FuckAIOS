@@ -211,6 +211,7 @@ class FixFreeformCompatHook : SystemServerHook {
                             origBounds = rect,
                             origScale = origScale,
                             isHang = isHang,
+                            useScaledCaption = context.isFeatureEnabled(Feature.FREEFORM_CAPTION),
                         )
                         rect.set(newRect)
                         if (!isHang) {
@@ -471,7 +472,12 @@ class FixFreeformCompatHook : SystemServerHook {
                 }
                 val ctx = chain.getArg(0) as? Context ?: return@Hooker original
                 val isLand = (chain.getArg(1) as? Boolean) ?: false
-                computeNativeScale(ctx, isLand, original)
+                computeNativeScale(
+                    context = ctx,
+                    isTaskLandscape = isLand,
+                    origScale = original,
+                    useScaledCaption = context.isFeatureEnabled(Feature.FREEFORM_CAPTION),
+                )
             },
         )
 
@@ -576,7 +582,12 @@ class FixFreeformCompatHook : SystemServerHook {
                     return@Hooker originalMax
                 }
                 val isLand = isActivityLandscapeInWr(activityRecord)
-                computeAdjustedMaxScale(ctx, isLand, originalMax)
+                computeAdjustedMaxScale(
+                    context = ctx,
+                    isTaskLandscape = isLand,
+                    origMaxScale = originalMax,
+                    useScaledCaption = context.isFeatureEnabled(Feature.FREEFORM_CAPTION),
+                )
             },
         )
 
@@ -599,7 +610,12 @@ class FixFreeformCompatHook : SystemServerHook {
                     return@Hooker originalMin
                 }
                 val isLand = isActivityLandscapeInWr(activityRecord)
-                computeAdjustedMinScale(ctx, isLand, originalMin)
+                computeAdjustedMinScale(
+                    context = ctx,
+                    isTaskLandscape = isLand,
+                    origMinScale = originalMin,
+                    useScaledCaption = context.isFeatureEnabled(Feature.FREEFORM_CAPTION),
+                )
             },
         )
     }
@@ -637,6 +653,7 @@ class FixFreeformCompatHook : SystemServerHook {
                     origBounds = result,
                     usedScale = usedScale,
                     isHang = isHang,
+                    useScaledCaption = context.isFeatureEnabled(Feature.FREEFORM_CAPTION),
                 )
             },
         )
@@ -740,16 +757,28 @@ class FixFreeformCompatHook : SystemServerHook {
         }.getOrDefault(false)
     }
 
-    private fun computeNativeDimensions(context: Context, isTaskLandscape: Boolean): NativeDimensions {
+    private fun computeNativeDimensions(
+        context: Context,
+        isTaskLandscape: Boolean,
+        useScaledCaption: Boolean,
+    ): NativeDimensions {
         val dm = context.resources.displayMetrics
         val screenW = dm.widthPixels.coerceAtLeast(1)
         val screenH = dm.heightPixels.coerceAtLeast(1)
         val shortSide = minOf(screenW, screenH)
         val longSide = maxOf(screenW, screenH)
-        val captionH = getCaptionHeightPx()
+        val baseCaptionH = getCaptionHeightPx()
         return if (isTaskLandscape) {
             val defaultW = (shortSide / ZTE_LAND_RATIO).toInt().coerceAtLeast(1)
             val targetW = longSide
+            val captionH = if (useScaledCaption && targetW > defaultW) {
+                val fullRatio = targetW.toFloat() / defaultW.toFloat()
+                val captionScale = (1.0f + (fullRatio - 1.0f) * CAPTION_SCALE_WEIGHT)
+                    .coerceIn(1.0f, MAX_CAPTION_SCALE_FACTOR)
+                (baseCaptionH * captionScale).roundToInt()
+            } else {
+                baseCaptionH
+            }
             val targetH = shortSide + captionH
             NativeDimensions(
                 screenW = screenW,
@@ -760,9 +789,9 @@ class FixFreeformCompatHook : SystemServerHook {
                 targetPrimary = targetW,
             )
         } else {
-            val defaultH = ((shortSide / ZTE_PORT_RATIO).toInt() + captionH).coerceAtLeast(1)
+            val defaultH = ((shortSide / ZTE_PORT_RATIO).toInt() + baseCaptionH).coerceAtLeast(1)
             val targetW = shortSide
-            val targetH = longSide + captionH
+            val targetH = longSide + baseCaptionH
             NativeDimensions(
                 screenW = screenW,
                 screenH = screenH,
@@ -774,23 +803,38 @@ class FixFreeformCompatHook : SystemServerHook {
         }
     }
 
-    private fun computeNativeScale(context: Context, isTaskLandscape: Boolean, origScale: Float): Float {
-        val dims = computeNativeDimensions(context, isTaskLandscape)
+    private fun computeNativeScale(
+        context: Context,
+        isTaskLandscape: Boolean,
+        origScale: Float,
+        useScaledCaption: Boolean,
+    ): Float {
+        val dims = computeNativeDimensions(context, isTaskLandscape, useScaledCaption)
         val ratio = dims.defaultPrimary.toFloat() / dims.targetPrimary.toFloat()
         val maxFitW = (dims.screenW * MAX_DEFAULT_WIDTH_FRACTION) / dims.targetW.toFloat()
         val maxFitH = (dims.screenH * MAX_DEFAULT_HEIGHT_FRACTION) / dims.targetH.toFloat()
         return minOf(origScale * ratio, maxFitW, maxFitH).coerceAtLeast(MIN_WR_SCALE)
     }
 
-    private fun computeAdjustedMaxScale(context: Context, isTaskLandscape: Boolean, origMaxScale: Float): Float {
-        val dims = computeNativeDimensions(context, isTaskLandscape)
+    private fun computeAdjustedMaxScale(
+        context: Context,
+        isTaskLandscape: Boolean,
+        origMaxScale: Float,
+        useScaledCaption: Boolean,
+    ): Float {
+        val dims = computeNativeDimensions(context, isTaskLandscape, useScaledCaption)
         val maxFitW = (dims.screenW * MAX_RESIZE_WIDTH_FRACTION) / dims.targetW.toFloat()
         val maxFitH = (dims.screenH * MAX_RESIZE_HEIGHT_FRACTION) / dims.targetH.toFloat()
         return minOf(origMaxScale, maxFitW, maxFitH).coerceAtLeast(MIN_WR_SCALE)
     }
 
-    private fun computeAdjustedMinScale(context: Context, isTaskLandscape: Boolean, origMinScale: Float): Float {
-        val dims = computeNativeDimensions(context, isTaskLandscape)
+    private fun computeAdjustedMinScale(
+        context: Context,
+        isTaskLandscape: Boolean,
+        origMinScale: Float,
+        useScaledCaption: Boolean,
+    ): Float {
+        val dims = computeNativeDimensions(context, isTaskLandscape, useScaledCaption)
         val ratio = dims.defaultPrimary.toFloat() / dims.targetPrimary.toFloat()
         return (origMinScale * ratio).coerceAtLeast(MIN_WR_SCALE)
     }
@@ -801,9 +845,10 @@ class FixFreeformCompatHook : SystemServerHook {
         origBounds: Rect,
         origScale: Float,
         isHang: Boolean,
+        useScaledCaption: Boolean,
     ): Pair<Rect, Float> {
-        val dims = computeNativeDimensions(context, isTaskLandscape)
-        val newScale = if (isHang) origScale else computeNativeScale(context, isTaskLandscape, origScale)
+        val dims = computeNativeDimensions(context, isTaskLandscape, useScaledCaption)
+        val newScale = if (isHang) origScale else computeNativeScale(context, isTaskLandscape, origScale, useScaledCaption)
         val origVisualW = origBounds.width() * origScale
         val origVisualH = origBounds.height() * origScale
         val newVisualW = dims.targetW * newScale
@@ -838,8 +883,9 @@ class FixFreeformCompatHook : SystemServerHook {
         origBounds: Rect,
         usedScale: Float,
         isHang: Boolean,
+        useScaledCaption: Boolean,
     ): Rect {
-        val dims = computeNativeDimensions(context, isTaskLandscape)
+        val dims = computeNativeDimensions(context, isTaskLandscape, useScaledCaption)
         val origVisualW = origBounds.width() * usedScale
         val origVisualH = origBounds.height() * usedScale
         val newVisualW = dims.targetW * usedScale
@@ -1163,6 +1209,8 @@ class FixFreeformCompatHook : SystemServerHook {
         const val DEFAULT_HANG_SCALE = 0.25f
         const val ZTE_LAND_RATIO = 0.59f
         const val ZTE_PORT_RATIO = 0.69f
+        const val CAPTION_SCALE_WEIGHT = 0.5f
+        const val MAX_CAPTION_SCALE_FACTOR = 1.5f
         const val MIN_WR_SCALE = 0.22f
         const val MAX_DEFAULT_WIDTH_FRACTION = 0.92f
         const val MAX_DEFAULT_HEIGHT_FRACTION = 0.85f

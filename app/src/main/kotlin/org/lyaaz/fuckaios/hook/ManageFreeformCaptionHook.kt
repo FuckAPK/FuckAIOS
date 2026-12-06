@@ -1,6 +1,7 @@
 package org.lyaaz.fuckaios.hook
 
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -80,13 +81,20 @@ class ManageFreeformCaptionHook : SystemServerHook {
     private var taskGetBoundsMethod: Method? = null
     private var taskGetDimBoundsMethod: Method? = null
     private var taskGetDisplayIdMethod: Method? = null
+    private var taskGetDisplayContentMethod: Method? = null
     private var taskGetRootTaskMethod: Method? = null
+    private var taskGetTaskDescriptionMethod: Method? = null
     private var taskToggleToIconMethod: Method? = null
     private var taskTouchAnimationMethod: Method? = null
     private var taskMakeSurfaceMethod: Method? = null
     private var taskIsNormalToHangAnimMethod: Method? = null
+    private var taskIsFullscreenAnimMethod: Method? = null
     private var taskGetSyncTransactionMethod: Method? = null
     private var taskGetPendingTransactionMethod: Method? = null
+    private var taskDescGetStatusBarColorMethod: Method? = null
+    private var taskDescGetBackgroundColorMethod: Method? = null
+    private var atmSetFocusedTaskMethod: Method? = null
+    private var dcCurrentFocusField: Field? = null
 
     private var modifierGetCaptionHeightMethod: Method? = null
     private var modifierIsHangTaskMethod: Method? = null
@@ -170,6 +178,10 @@ class ManageFreeformCaptionHook : SystemServerHook {
     private var resMaxDark: Int = 0
     private var resMinDark: Int = 0
     private var resCloseDark: Int = 0
+    private var resRegionLight: Int = 0
+    private var resRegionLightFocused: Int = 0
+    private var resRegionDark: Int = 0
+    private var resRegionDarkFocused: Int = 0
 
     // Pointer tracking state (serialized on display pointer event thread)
     private enum class TouchZone {
@@ -183,6 +195,7 @@ class ManageFreeformCaptionHook : SystemServerHook {
 
     private enum class BorderHighlight {
         NONE,
+        NORMAL,
         HANG,
         DRAG,
         HANG_CLOSE,
@@ -201,6 +214,7 @@ class ManageFreeformCaptionHook : SystemServerHook {
     private var lastDraggingTaskId: Int = -1
     private var lastHangTapTimeMs: Long = 0L
     private var lastHangTapTaskId: Int = -1
+    private var hangDoubleTapArmed: Boolean = false
     private var pendingSingleTapExit: Runnable? = null
 
     override fun hook(context: SystemServerHookContext) {
@@ -262,9 +276,11 @@ class ManageFreeformCaptionHook : SystemServerHook {
         hookTaskOverlayLifecycle(
             context = context,
             taskClass = taskClass,
+            tdaMifavorClass = tdaMifavorClass,
             modifierClass = modifierClass,
             positionerMifavorClass = positionerMifavorClass,
             activityRecordClass = activityRecordClass,
+            displayContentClass = displayContentClass,
         )
         hookCaptionPointerEvents(
             context = context,
@@ -348,7 +364,13 @@ class ManageFreeformCaptionHook : SystemServerHook {
         taskGetBoundsMethod = taskClass.getMethod("getBounds")
         taskGetDimBoundsMethod = taskClass.getMethod("getDimBounds", Rect::class.java)
         taskGetDisplayIdMethod = taskClass.getMethod("getDisplayId")
+        taskGetDisplayContentMethod = runCatching {
+            windowContainerClass.getMethod("getDisplayContent")
+        }.getOrNull()
         taskGetRootTaskMethod = taskClass.getMethod("getRootTask")
+        taskGetTaskDescriptionMethod = runCatching {
+            taskClass.getMethod("getTaskDescription")
+        }.getOrNull()
         taskToggleToIconMethod = taskClass.getDeclaredMethod("toggleFreeformToIconForWR")
         taskTouchAnimationMethod = runCatching {
             taskClass.getDeclaredMethod("touchTaskAnimation", Boolean::class.javaPrimitiveType)
@@ -359,11 +381,26 @@ class ManageFreeformCaptionHook : SystemServerHook {
         taskIsNormalToHangAnimMethod = runCatching {
             taskClass.getDeclaredMethod("isAnimationNormalToHangWrStateRunning")
         }.getOrNull()
+        taskIsFullscreenAnimMethod = runCatching {
+            taskClass.getDeclaredMethod("isAnimationFreeformWrToFullscreenStateRunning")
+        }.getOrNull()
         taskGetSyncTransactionMethod = runCatching {
             windowContainerClass.getMethod("getSyncTransaction")
         }.getOrNull()
         taskGetPendingTransactionMethod = runCatching {
             windowContainerClass.getMethod("getPendingTransaction")
+        }.getOrNull()
+        taskDescGetStatusBarColorMethod = runCatching {
+            ActivityManager.TaskDescription::class.java.getMethod("getStatusBarColor")
+        }.getOrNull()
+        taskDescGetBackgroundColorMethod = runCatching {
+            ActivityManager.TaskDescription::class.java.getMethod("getBackgroundColor")
+        }.getOrNull()
+        atmSetFocusedTaskMethod = runCatching {
+            atmClass.getMethod("setFocusedTask", Int::class.javaPrimitiveType)
+        }.getOrNull()
+        dcCurrentFocusField = runCatching {
+            displayContentClass.getField("mCurrentFocus")
         }.getOrNull()
 
         modifierGetCaptionHeightMethod = modifierClass.getDeclaredMethod("getCaptionHeightWR")
@@ -556,6 +593,18 @@ class ManageFreeformCaptionHook : SystemServerHook {
             resMaxDark = resClass.getField("drawable_decor_maximize_button_dark_wr").getInt(null)
             resMinDark = resClass.getField("drawable_decor_minimize_button_dark_wr").getInt(null)
             resCloseDark = resClass.getField("drawable_decor_close_button_dark_wr").getInt(null)
+            resRegionLight = runCatching {
+                resClass.getField("drawable_decor_caption_title_wr_region").getInt(null)
+            }.getOrDefault(0)
+            resRegionLightFocused = runCatching {
+                resClass.getField("drawable_decor_caption_title_wr_region_focused").getInt(null)
+            }.getOrDefault(0)
+            resRegionDark = runCatching {
+                resClass.getField("drawable_decor_caption_title_wr_region_dark").getInt(null)
+            }.getOrDefault(0)
+            resRegionDarkFocused = runCatching {
+                resClass.getField("drawable_decor_caption_title_wr_region_dark_focused").getInt(null)
+            }.getOrDefault(0)
         }.onFailure { tr ->
             context.logW("unable to resolve MFVSysResource drawables; using vector canvas fallback", tr)
         }
@@ -713,12 +762,21 @@ class ManageFreeformCaptionHook : SystemServerHook {
             val task = windowStateTaskMethod?.invoke(windowState) ?: return
             val rootTask = taskGetRootTaskMethod?.invoke(task) ?: task
             if (!isTaskActiveManagedWr(context, rootTask)) return
+            val taskId = taskIdField?.getInt(rootTask) ?: -1
+            if (isTaskFullscreenAnimRunning(rootTask) || overlays[taskId]?.fullscreenAnimActive == true) {
+                return
+            }
 
             // Reserve the top caption strip in BOTH normal and hang modes so the app window
             // always stays at exact fullscreen aspect ratio (no top/bottom black bars in hang mode;
             // in hang mode the empty top strip is cropped off via Task.mSurfaceControl).
             val taskBounds = taskGetBoundsMethod?.invoke(rootTask) as? Rect ?: return
-            val captionH = getCaptionHeightPx()
+            val ctx = getTaskContext(rootTask)
+            val captionH = if (ctx != null) {
+                getEffectiveCaptionHeightPx(context, ctx, rootTask, taskBounds)
+            } else {
+                getCaptionHeightPx()
+            }
             if (taskBounds.isEmpty || taskBounds.height() <= captionH) return
             val contentTop = taskBounds.top + captionH
 
@@ -750,9 +808,11 @@ class ManageFreeformCaptionHook : SystemServerHook {
     private fun hookTaskOverlayLifecycle(
         context: SystemServerHookContext,
         taskClass: Class<*>,
+        tdaMifavorClass: Class<*>,
         modifierClass: Class<*>,
         positionerMifavorClass: Class<*>,
         activityRecordClass: Class<*>,
+        displayContentClass: Class<*>,
     ) {
         val updateMatrixMethod = taskClass.getDeclaredMethod(
             "updateSurfaceMatrixWR",
@@ -864,6 +924,65 @@ class ManageFreeformCaptionHook : SystemServerHook {
             },
         )
 
+        // Hide top caption & borders immediately during freeform -> fullscreen zoom animation
+        val fullscreenAnimStateMethod = runCatching {
+            tdaMifavorClass.getDeclaredMethod(
+                "updateActivityFreeformWrToFullscreenAnimationStateChangedLocked",
+                activityRecordClass,
+                Boolean::class.javaPrimitiveType,
+            )
+        }.getOrNull()
+        if (fullscreenAnimStateMethod != null) {
+            context.hookMethod(
+                executable = fullscreenAnimStateMethod,
+                localId = "wm_tda_fullscreen_anim_overlay_state",
+                hooker = XposedInterface.Hooker { chain ->
+                    if (isEnabled(context)) {
+                        val ar = chain.getArg(0)
+                        val isDoing = (chain.getArg(1) as? Boolean) ?: false
+                        if (isManagedActivity(context, ar)) {
+                            updateFullscreenAnimForActivity(context, ar, isDoing)
+                            return@Hooker true
+                        }
+                    }
+                    chain.proceed()
+                },
+            )
+            deoptimizeQuietly(
+                context,
+                tdaMifavorClass,
+                "updateActivityFreeformWrToFullscreenAnimationStateChanged",
+                activityRecordClass,
+                Boolean::class.javaPrimitiveType!!,
+            )
+        }
+
+        // Sync caption drag-handle focused/unfocused style immediately on focus changes
+        val updateFocusedWindowMethod = runCatching {
+            displayContentClass.getDeclaredMethod(
+                "updateFocusedWindowLocked",
+                Int::class.javaPrimitiveType,
+                Boolean::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+            )
+        }.getOrNull()
+        if (updateFocusedWindowMethod != null) {
+            context.hookMethod(
+                executable = updateFocusedWindowMethod,
+                localId = "wm_dc_sync_caption_focus_state",
+                hooker = XposedInterface.Hooker { chain ->
+                    val changed = (chain.proceed() as? Boolean) ?: false
+                    if (changed && isEnabled(context) && overlays.isNotEmpty()) {
+                        val dc = chain.thisObject
+                        if (dc != null) {
+                            runCatching { syncOverlaysFocusState(context, dc) }
+                        }
+                    }
+                    changed
+                },
+            )
+        }
+
         val removeImmediatelyMethod = taskClass.getDeclaredMethod(
             "removeImmediately",
             String::class.java,
@@ -934,6 +1053,36 @@ class ManageFreeformCaptionHook : SystemServerHook {
             activityRecordClass,
             Boolean::class.javaPrimitiveType!!,
         )
+    }
+
+    private fun updateFullscreenAnimForActivity(
+        context: SystemServerHookContext,
+        activityRecord: Any?,
+        isDoing: Boolean,
+    ) {
+        runCatching {
+            val rootTask = activityRecordGetRootTaskMethod?.invoke(activityRecord) ?: return
+            val taskId = taskIdField?.getInt(rootTask) ?: return
+            val overlay = overlays[taskId] ?: return
+            overlay.fullscreenAnimActive = isDoing
+            syncTaskOverlayImmediate(context, rootTask, forceHang = null)
+        }
+    }
+
+    private fun syncOverlaysFocusState(
+        context: SystemServerHookContext,
+        displayContent: Any,
+    ) {
+        val visibleTasks = dcGetVisibleWrTasksMethod?.invoke(displayContent) as? List<*> ?: return
+        for (rawTask in visibleTasks) {
+            val rootTask = rawTask ?: continue
+            val taskId = taskIdField?.getInt(rootTask) ?: continue
+            val overlay = overlays[taskId] ?: continue
+            val focused = isTaskFocused(rootTask)
+            if (overlay.lastCaptionFocused != focused) {
+                syncTaskOverlayImmediate(context, rootTask, forceHang = null)
+            }
+        }
     }
 
     private fun updateHighlightForActivity(
@@ -1016,10 +1165,13 @@ class ManageFreeformCaptionHook : SystemServerHook {
         }
 
         val isHang = forceHang ?: (isTaskInHangState(ctx, rootTask) || isTaskNormalToHangAnimRunning(rootTask))
-        val captionH = getCaptionHeightPx().coerceAtMost(height)
+        val isFullscreenAnim = isTaskFullscreenAnimRunning(rootTask)
+        val captionH = getEffectiveCaptionHeightPx(context, ctx, rootTask, bounds).coerceAtMost(height)
         val displayId = (taskGetDisplayIdMethod?.invoke(rootTask) as? Int) ?: 0
         val isDarkMode = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
+        val isFocused = isTaskFocused(rootTask)
+        val captionBgColor = resolveCaptionBackgroundColor(rootTask, isDarkMode)
 
         val existing = overlays[taskId]
         val overlay = if (existing != null && existing.parentSurface === taskSurface && existing.isValid()) {
@@ -1039,7 +1191,10 @@ class ManageFreeformCaptionHook : SystemServerHook {
             captionHeight = captionH,
             displayId = displayId,
             isDarkMode = isDarkMode,
+            isFocused = isFocused,
+            captionBgColor = captionBgColor,
             isHang = isHang,
+            isFullscreenAnim = isFullscreenAnim || overlay.fullscreenAnimActive,
         )
     }
 
@@ -1347,19 +1502,15 @@ class ManageFreeformCaptionHook : SystemServerHook {
             for (rawTask in visibleTasks) {
                 val rootTask = rawTask ?: continue
                 if (!isTaskActiveManagedWr(context, rootTask) || isTaskHiddenWr(rootTask)) continue
+                val taskId = (taskIdField?.getInt(rootTask)) ?: -1
+                if (isTaskFullscreenAnimRunning(rootTask) || overlays[taskId]?.fullscreenAnimActive == true) continue
                 val surfRect = getTaskOnScreenRect(ctx, rootTask) ?: continue
+                val taskBounds = taskGetBoundsMethod?.invoke(rootTask) as? Rect
                 val scale = getWrGlobalScaleForTask(ctx, rootTask)
-                val scaledCaptionH = (getCaptionHeightPx() * scale).roundToInt().coerceAtLeast(1)
+                val effectiveCaptionH = getEffectiveCaptionHeightPx(context, ctx, rootTask, taskBounds)
+                val scaledCaptionH = (effectiveCaptionH * scale).roundToInt().coerceAtLeast(1)
                 if (isTaskInHangState(ctx, rootTask)) {
-                    val visibleHangRect = Rect(
-                        surfRect.left,
-                        (surfRect.top + scaledCaptionH).coerceAtMost(surfRect.bottom),
-                        surfRect.right,
-                        surfRect.bottom,
-                    )
-                    if (!visibleHangRect.isEmpty) {
-                        region.op(visibleHangRect, Region.Op.DIFFERENCE)
-                    }
+                    region.op(surfRect, Region.Op.DIFFERENCE)
                 } else {
                     val captionStrip = Rect(
                         surfRect.left,
@@ -1395,7 +1546,17 @@ class ManageFreeformCaptionHook : SystemServerHook {
                 downRawY = event.rawY
                 dragStarted = false
                 if (hit.zone == TouchZone.CAPTION_DRAG) {
+                    if (!isTaskFocused(hit.task)) {
+                        focusManagedTaskAsync(listener, hit.taskId)
+                    }
                     dispatchTouchTaskAnimation(listener, hit.task, start = true)
+                } else if (hit.zone == TouchZone.HANG_WINDOW) {
+                    cancelPendingHangSingleTap(listener)
+                    val now = System.currentTimeMillis()
+                    hangDoubleTapArmed = (hit.taskId == lastHangTapTaskId) && (now - lastHangTapTimeMs <= DOUBLE_TAP_MS)
+                    if (!isTaskFocused(hit.task)) {
+                        focusManagedTaskAsync(listener, hit.taskId)
+                    }
                 }
                 true
             }
@@ -1413,6 +1574,12 @@ class ManageFreeformCaptionHook : SystemServerHook {
                             -> {
                                 dragStarted = true
                                 lastDraggingTaskId = activeTaskId
+                                if (zone == TouchZone.HANG_WINDOW) {
+                                    hangDoubleTapArmed = false
+                                    lastHangTapTimeMs = 0L
+                                    lastHangTapTaskId = -1
+                                    cancelPendingHangSingleTap(listener)
+                                }
                                 startFreeformDrag(context, listener, task, event.rawX, event.rawY)
                             }
 
@@ -1436,6 +1603,7 @@ class ManageFreeformCaptionHook : SystemServerHook {
                 val taskId = activeTaskId
                 val zone = activeZone
                 val wasDragging = dragStarted
+                val isDoubleTapArmed = hangDoubleTapArmed
                 resetActivePointer()
                 if (task == null || zone == TouchZone.NONE) return false
 
@@ -1460,7 +1628,7 @@ class ManageFreeformCaptionHook : SystemServerHook {
                         }
 
                         TouchZone.HANG_WINDOW -> {
-                            dispatchHangTap(context, listener, task, taskId)
+                            dispatchHangTap(context, listener, task, taskId, isDoubleTapArmed)
                         }
 
                         TouchZone.CAPTION_DRAG, TouchZone.NONE -> Unit
@@ -1489,6 +1657,39 @@ class ManageFreeformCaptionHook : SystemServerHook {
         activeTaskId = -1
         activeZone = TouchZone.NONE
         dragStarted = false
+        hangDoubleTapArmed = false
+    }
+
+    private fun focusManagedTaskAsync(listener: Any, taskId: Int) {
+        if (taskId == -1) return
+        val setFocused = atmSetFocusedTaskMethod ?: return
+        runCatching {
+            val wms = tapListenerServiceField?.get(listener) ?: return
+            val atm = wmsAtmServiceField?.get(wms) ?: return
+            val handler = wmsHandlerField?.get(wms) as? Handler ?: return
+            val lock = wmsGlobalLockField?.get(wms) ?: return
+            handler.post {
+                val ident = Binder.clearCallingIdentity()
+                try {
+                    synchronized(lock) {
+                        setFocused.invoke(atm, taskId)
+                    }
+                } catch (_: Throwable) {
+                } finally {
+                    Binder.restoreCallingIdentity(ident)
+                }
+            }
+        }
+    }
+
+    private fun cancelPendingHangSingleTap(listener: Any) {
+        val pending = pendingSingleTapExit ?: return
+        pendingSingleTapExit = null
+        runCatching {
+            val wms = tapListenerServiceField?.get(listener) ?: return
+            val handler = wmsHandlerField?.get(wms) as? Handler ?: return
+            handler.removeCallbacks(pending)
+        }
     }
 
     private fun dispatchTouchTaskAnimation(listener: Any, task: Any, start: Boolean) {
@@ -1531,17 +1732,20 @@ class ManageFreeformCaptionHook : SystemServerHook {
                 for (i in visibleTasks.size - 1 downTo 0) {
                     val rootTask = visibleTasks[i] ?: continue
                     if (!isTaskActiveManagedWr(context, rootTask) || isTaskHiddenWr(rootTask)) continue
+                    val taskId = (taskIdField?.getInt(rootTask)) ?: -1
+                    if (isTaskFullscreenAnimRunning(rootTask) || overlays[taskId]?.fullscreenAnimActive == true) {
+                        continue
+                    }
                     val surfRect = getTaskOnScreenRect(ctx, rootTask) ?: continue
                     if (!surfRect.contains(x.toInt(), y.toInt())) continue
 
-                    val taskId = (taskIdField?.getInt(rootTask)) ?: -1
                     val scale = getWrGlobalScaleForTask(ctx, rootTask)
-                    val captionH = getCaptionHeightPx()
+                    val taskBounds = taskGetBoundsMethod?.invoke(rootTask) as? Rect
+                    val baseCaptionH = getCaptionHeightPx().coerceAtLeast(1)
+                    val captionH = getEffectiveCaptionHeightPx(context, ctx, rootTask, taskBounds)
+                    val captionScale = captionH.toFloat() / baseCaptionH.toFloat()
                     val captionBottom = surfRect.top + captionH * scale
                     if (isTaskInHangState(ctx, rootTask)) {
-                        if (y < captionBottom) {
-                            continue
-                        }
                         return ManagedHit(rootTask, taskId, TouchZone.HANG_WINDOW)
                     }
                     if (y > captionBottom) {
@@ -1549,8 +1753,8 @@ class ManageFreeformCaptionHook : SystemServerHook {
                     }
                     val leftMaxEnd = surfRect.left + captionH * scale
                     val rightCloseStart = surfRect.right - captionH * scale
-                    val minStart = surfRect.left + getMinButtonStartPx() * scale
-                    val minEnd = surfRect.left + getMinButtonEndPx() * scale
+                    val minStart = surfRect.left + getMinButtonStartPx() * captionScale * scale
+                    val minEnd = surfRect.left + getMinButtonEndPx() * captionScale * scale
                     val zone = when {
                         x <= leftMaxEnd -> TouchZone.BUTTON_MAXIMIZE
                         minStart > 0f && minEnd > 0f && x in minStart..minEnd -> TouchZone.BUTTON_MINIMIZE
@@ -1596,6 +1800,7 @@ class ManageFreeformCaptionHook : SystemServerHook {
         listener: Any,
         task: Any,
         taskId: Int,
+        isDoubleTap: Boolean,
     ) {
         runCatching {
             val wms = tapListenerServiceField?.get(listener) ?: return
@@ -1604,19 +1809,16 @@ class ManageFreeformCaptionHook : SystemServerHook {
             val handler = wmsHandlerField?.get(wms) as? Handler ?: return
             if (taskId == -1) return
 
-            val now = System.currentTimeMillis()
-            val isDoubleTap = (taskId == lastHangTapTaskId) && (now - lastHangTapTimeMs <= DOUBLE_TAP_MS)
+            cancelPendingHangSingleTap(listener)
             if (isDoubleTap) {
-                pendingSingleTapExit?.let { handler.removeCallbacks(it) }
-                pendingSingleTapExit = null
                 lastHangTapTimeMs = 0L
                 lastHangTapTaskId = -1
                 tapListenerToggleFullscreenMethod?.invoke(listener, task)
             } else {
-                lastHangTapTimeMs = now
+                lastHangTapTimeMs = System.currentTimeMillis()
                 lastHangTapTaskId = taskId
-                pendingSingleTapExit?.let { handler.removeCallbacks(it) }
                 val exitRunnable = Runnable {
+                    pendingSingleTapExit = null
                     runCatching {
                         if (!isTaskActiveManagedWr(context, task) || !isTaskInHangState(ctx, task)) {
                             return@runCatching
@@ -1766,6 +1968,72 @@ class ManageFreeformCaptionHook : SystemServerHook {
         }.getOrDefault(false)
     }
 
+    private fun isTaskFullscreenAnimRunning(task: Any): Boolean {
+        return runCatching {
+            (taskIsFullscreenAnimMethod?.invoke(task) as? Boolean) ?: false
+        }.getOrDefault(false)
+    }
+
+    private fun isTaskFocused(task: Any): Boolean {
+        return runCatching {
+            val rootTask = taskGetRootTaskMethod?.invoke(task) ?: task
+            val dc = taskGetDisplayContentMethod?.invoke(rootTask) ?: return false
+            val currentFocus = dcCurrentFocusField?.get(dc) ?: return false
+            val focusTask = windowStateTaskMethod?.invoke(currentFocus) ?: return false
+            val focusRootTask = taskGetRootTaskMethod?.invoke(focusTask) ?: focusTask
+            focusRootTask === rootTask
+        }.getOrDefault(false)
+    }
+
+    private fun resolveCaptionBackgroundColor(rootTask: Any, isDarkMode: Boolean): Int {
+        val taskDesc = runCatching {
+            taskGetTaskDescriptionMethod?.invoke(rootTask) as? ActivityManager.TaskDescription
+        }.getOrNull()
+        if (taskDesc != null) {
+            val statusBarColor = runCatching {
+                (taskDescGetStatusBarColorMethod?.invoke(taskDesc) as? Int) ?: 0
+            }.getOrDefault(0)
+            if (Color.alpha(statusBarColor) >= 128) {
+                return Color.rgb(
+                    Color.red(statusBarColor),
+                    Color.green(statusBarColor),
+                    Color.blue(statusBarColor),
+                )
+            }
+        }
+
+        val isFullscreenWindow = runCatching {
+            val win = taskTopVisibleAppMainWindowMethod?.invoke(rootTask) ?: return@runCatching false
+            val attrs = windowStateAttrsField?.get(win) as? WindowManager.LayoutParams
+                ?: return@runCatching false
+            (attrs.flags and WindowManager.LayoutParams.FLAG_FULLSCREEN) != 0
+        }.getOrDefault(false)
+        if (isFullscreenWindow) {
+            return Color.BLACK
+        }
+
+        if (taskDesc != null) {
+            val bgColor = runCatching {
+                (taskDescGetBackgroundColorMethod?.invoke(taskDesc) as? Int) ?: 0
+            }.getOrDefault(0)
+            if (Color.alpha(bgColor) >= 128) {
+                return Color.rgb(
+                    Color.red(bgColor),
+                    Color.green(bgColor),
+                    Color.blue(bgColor),
+                )
+            }
+        }
+
+        return if (isDarkMode) 0xFF1E1F22.toInt() else Color.WHITE
+    }
+
+    private fun isLightColor(color: Int): Boolean {
+        val hsv = FloatArray(3)
+        Color.colorToHSV(color, hsv)
+        return hsv[2] >= 0.5f
+    }
+
     private fun getWrGlobalScaleForTask(ctx: Context, task: Any): Float {
         return runCatching {
             (modifierGetWrGlobalScaleTaskMethod?.invoke(null, ctx, task) as? Float) ?: 0.5f
@@ -1776,6 +2044,47 @@ class ManageFreeformCaptionHook : SystemServerHook {
         return runCatching {
             (modifierGetCaptionHeightMethod?.invoke(null) as? Int) ?: DEFAULT_CAPTION_HEIGHT_PX
         }.getOrDefault(DEFAULT_CAPTION_HEIGHT_PX)
+    }
+
+    private fun isForceUnlockedUnresizeableTask(
+        context: SystemServerHookContext,
+        rootTask: Any,
+    ): Boolean {
+        if (!context.isFeatureEnabled(Feature.FREEFORM_COMPAT)) return false
+        val topActivity = getTopActivity(rootTask) ?: return false
+        val info = runCatching { activityRecordInfoField?.get(topActivity) as? ActivityInfo }
+            .getOrNull() ?: return false
+        val pkg = info.packageName
+        if (pkg.isNullOrBlank() || pkg in EXCLUDED_PACKAGES) return false
+        val resizeMode = runCatching { activityInfoResizeModeField?.getInt(info) }
+            .getOrNull() ?: return false
+        if (resizeMode != RESIZE_MODE_UNRESIZEABLE) return false
+        return !isOriginalForceSupport(pkg)
+    }
+
+    private fun getEffectiveCaptionHeightPx(
+        context: SystemServerHookContext,
+        ctx: Context,
+        rootTask: Any,
+        bounds: Rect?,
+    ): Int {
+        val baseCaptionH = getCaptionHeightPx()
+        if (bounds == null || bounds.isEmpty || bounds.width() <= bounds.height()) {
+            return baseCaptionH
+        }
+        if (!isForceUnlockedUnresizeableTask(context, rootTask)) {
+            return baseCaptionH
+        }
+        val dm = ctx.resources.displayMetrics
+        val shortSide = minOf(dm.widthPixels, dm.heightPixels).coerceAtLeast(1)
+        val defaultW = (shortSide / ZTE_LAND_RATIO).toInt().coerceAtLeast(1)
+        if (bounds.width() <= defaultW) {
+            return baseCaptionH
+        }
+        val fullRatio = bounds.width().toFloat() / defaultW.toFloat()
+        val captionScale = (1.0f + (fullRatio - 1.0f) * CAPTION_SCALE_WEIGHT)
+            .coerceIn(1.0f, MAX_CAPTION_SCALE_FACTOR)
+        return (baseCaptionH * captionScale).roundToInt()
     }
 
     private fun getMinButtonStartPx(): Float {
@@ -1865,9 +2174,16 @@ class ManageFreeformCaptionHook : SystemServerHook {
         @Volatile
         var hangCloseActive: Boolean = false
 
+        @Volatile
+        var fullscreenAnimActive: Boolean = false
+
+        @Volatile
+        var lastCaptionFocused: Boolean? = null
+
         private var lastCaptionW: Int = -1
         private var lastCaptionH: Int = -1
-        private var lastCaptionDark: Boolean? = null
+        private var lastCaptionBgColor: Int? = null
+        private var lastCaptionShowControls: Boolean? = null
 
         private var lastBorderBufW: Int = -1
         private var lastBorderBufH: Int = -1
@@ -1877,7 +2193,6 @@ class ManageFreeformCaptionHook : SystemServerHook {
         private var lastInputDisplayId: Int = -1
         private var lastInputHangMode: Boolean? = null
         private var cachedInputHandle: Any? = null
-        private var wasHangCropped: Boolean = false
 
         private var destroyed: Boolean = false
 
@@ -1898,48 +2213,57 @@ class ManageFreeformCaptionHook : SystemServerHook {
             captionHeight: Int,
             displayId: Int,
             isDarkMode: Boolean,
+            isFocused: Boolean,
+            captionBgColor: Int,
             isHang: Boolean,
+            isFullscreenAnim: Boolean,
         ) {
             if (!isValid() || transactions.isEmpty()) return
 
-            // 1. Top caption bar layer (shown in normal mode, hidden in hang mode)
-            if (!isHang) {
-                val needCaptionRedraw = lastCaptionW != width ||
-                    lastCaptionH != captionHeight ||
-                    lastCaptionDark != isDarkMode
-                if (needCaptionRedraw) {
-                    blastQueueUpdateMethod?.invoke(
-                        captionBlastQueue,
-                        captionSurfaceControl,
-                        width,
-                        captionHeight,
-                        PixelFormat.RGBA_8888,
-                    )
-                    drawCaptionBar(ctx, captionSurface, width, captionHeight, isDarkMode)
-                    lastCaptionW = width
-                    lastCaptionH = captionHeight
-                    lastCaptionDark = isDarkMode
+            // 0. Hide caption, border, and input blocker immediately during freeform -> fullscreen zoom animation
+            if (isFullscreenAnim) {
+                for (tx in transactions) {
+                    tx.setVisibility(captionSurfaceControl, false)
+                    tx.setVisibility(borderContainerSurfaceControl, false)
+                    tx.setVisibility(borderSurfaceControl, false)
+                    tx.setVisibility(inputSurfaceControl, false)
                 }
+                return
             }
-            val captionCrop = if (!isHang) Rect(0, 0, width, captionHeight) else null
 
-            // 2. Full-window rounded border layer (hang / drag-resize / hang-close highlight)
-            //    In hang mode, the top caption strip [0..captionHeight] is cropped off Task.mSurfaceControl
-            //    so the visible hang window is exact native content [captionHeight..height] with zero black bars.
-            val useContentCrop = isHang && height > captionHeight
-            val parentCrop = if (useContentCrop) {
-                Rect(0, captionHeight, width, height)
-            } else {
-                Rect(0, 0, width, height)
+            // 1. Top caption bar layer (native DecorCaptionViewWr keeps the caption bar visible in hang mode
+            //    and only hides its buttons + drag handle)
+            val showControls = !isHang
+            val needCaptionRedraw = lastCaptionW != width ||
+                lastCaptionH != captionHeight ||
+                lastCaptionBgColor != captionBgColor ||
+                lastCaptionFocused != isFocused ||
+                lastCaptionShowControls != showControls
+            if (needCaptionRedraw) {
+                blastQueueUpdateMethod?.invoke(
+                    captionBlastQueue,
+                    captionSurfaceControl,
+                    width,
+                    captionHeight,
+                    PixelFormat.RGBA_8888,
+                )
+                drawCaptionBar(ctx, captionSurface, width, captionHeight, captionBgColor, isFocused, showControls)
+                lastCaptionW = width
+                lastCaptionH = captionHeight
+                lastCaptionBgColor = captionBgColor
+                lastCaptionFocused = isFocused
+                lastCaptionShowControls = showControls
             }
-            val borderTop = if (useContentCrop) captionHeight else 0
-            val borderFullH = (height - borderTop).coerceAtLeast(1)
+            val captionCrop = Rect(0, 0, width, captionHeight)
+
+            // 2. Full-window rounded border layer (normal / hang / drag-resize / hang-close highlight)
+            val borderFullH = height.coerceAtLeast(1)
 
             val borderHighlight = when {
                 hangCloseActive -> BorderHighlight.HANG_CLOSE
                 dragHighlightActive -> BorderHighlight.DRAG
                 isHang -> BorderHighlight.HANG
-                else -> BorderHighlight.NONE
+                else -> BorderHighlight.NORMAL
             }
             val showBorder = borderHighlight != BorderHighlight.NONE
             var borderSx = 1f
@@ -1980,7 +2304,6 @@ class ManageFreeformCaptionHook : SystemServerHook {
             }
 
             // 3. Input container layer (real InputChannel for touch absorption & transferTouchGesture)
-            val inputTop = if (useContentCrop) captionHeight else 0
             val inputH = if (isHang) borderFullH else captionHeight
             val inputCrop = Rect(0, 0, width, inputH)
             if (cachedInputHandle == null || lastInputDisplayId != displayId || lastInputHangMode != isHang) {
@@ -1990,30 +2313,21 @@ class ManageFreeformCaptionHook : SystemServerHook {
                 lastInputHangMode = isHang
             }
             val inputHandle = cachedInputHandle
-            wasHangCropped = useContentCrop
 
             // Apply consistent SurfaceControl state across every target transaction (immediate + WM sync/pending)
             // so deferred WM transactions can never clobber an immediate state transition 7ms later!
             for (tx in transactions) {
-                if (parentSurface.isValid) {
-                    scTxSetCropRectMethod?.invoke(tx, parentSurface, parentCrop)
-                }
-
-                if (isHang) {
-                    tx.setVisibility(captionSurfaceControl, false)
-                } else {
-                    tx.setLayer(captionSurfaceControl, Int.MAX_VALUE - 1)
-                    tx.setPosition(captionSurfaceControl, 0f, 0f)
-                    scTxSetCropRectMethod?.invoke(tx, captionSurfaceControl, captionCrop)
-                    tx.setVisibility(captionSurfaceControl, true)
-                }
+                tx.setLayer(captionSurfaceControl, Int.MAX_VALUE - 1)
+                tx.setPosition(captionSurfaceControl, 0f, 0f)
+                scTxSetCropRectMethod?.invoke(tx, captionSurfaceControl, captionCrop)
+                tx.setVisibility(captionSurfaceControl, true)
 
                 if (!showBorder) {
                     tx.setVisibility(borderContainerSurfaceControl, false)
                     tx.setVisibility(borderSurfaceControl, false)
                 } else {
                     tx.setLayer(borderContainerSurfaceControl, Int.MAX_VALUE)
-                    tx.setPosition(borderContainerSurfaceControl, 0f, borderTop.toFloat())
+                    tx.setPosition(borderContainerSurfaceControl, 0f, 0f)
                     scTxSetMatrixMethod?.invoke(tx, borderContainerSurfaceControl, borderSx, 0f, 0f, borderSy)
                     tx.setVisibility(borderContainerSurfaceControl, true)
                     tx.setPosition(borderSurfaceControl, 0f, 0f)
@@ -2021,7 +2335,7 @@ class ManageFreeformCaptionHook : SystemServerHook {
                 }
 
                 tx.setLayer(inputSurfaceControl, Int.MAX_VALUE - 2)
-                tx.setPosition(inputSurfaceControl, 0f, inputTop.toFloat())
+                tx.setPosition(inputSurfaceControl, 0f, 0f)
                 scTxSetCropRectMethod?.invoke(tx, inputSurfaceControl, inputCrop)
                 if (inputHandle != null) {
                     scTxSetInputWindowInfoMethod?.invoke(tx, inputSurfaceControl, inputHandle)
@@ -2034,15 +2348,6 @@ class ManageFreeformCaptionHook : SystemServerHook {
             if (destroyed) return
             destroyed = true
             if (tx != null) {
-                if (wasHangCropped && parentSurface.isValid) {
-                    val resetCrop = if (resetParentBounds != null && !resetParentBounds.isEmpty) {
-                        Rect(0, 0, resetParentBounds.width(), resetParentBounds.height())
-                    } else {
-                        Rect()
-                    }
-                    runCatching { scTxSetCropRectMethod?.invoke(tx, parentSurface, resetCrop) }
-                    wasHangCropped = false
-                }
                 if (borderSurfaceControl.isValid) {
                     runCatching { tx.reparent(borderSurfaceControl, null) }
                 }
@@ -2078,6 +2383,11 @@ class ManageFreeformCaptionHook : SystemServerHook {
                 "drawable_decor_caption_foreground_hang_dark_"
             } else {
                 "drawable_decor_caption_foreground_hang_"
+            }
+            BorderHighlight.NORMAL -> if (isDarkMode) {
+                "drawable_decor_caption_foreground_dark_"
+            } else {
+                "drawable_decor_caption_foreground_"
             }
             BorderHighlight.NONE -> return 0
         }
@@ -2125,6 +2435,7 @@ class ManageFreeformCaptionHook : SystemServerHook {
 
             // Slim canvas fallback matching native Nubia border stroke proportions
             val (strokeColor, strokePx) = when (highlight) {
+                BorderHighlight.NORMAL -> (if (isDarkMode) 0x33FFFFFF else 0x26000000) to 2f
                 BorderHighlight.HANG -> 0xE6FFFFFF.toInt() to 12f
                 BorderHighlight.DRAG -> 0xFF3385FF.toInt() to 6f
                 BorderHighlight.HANG_CLOSE -> 0xFFFF5252.toInt() to 8f
@@ -2149,37 +2460,54 @@ class ManageFreeformCaptionHook : SystemServerHook {
         surface: Surface,
         width: Int,
         captionH: Int,
-        isDarkMode: Boolean,
+        bgColor: Int,
+        isFocused: Boolean,
+        showControls: Boolean,
     ) {
         val canvas = runCatching { surface.lockCanvas(null) }.getOrNull() ?: return
         try {
             canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
 
-            val bgColor = if (isDarkMode) 0xF21E1F22.toInt() else 0xF2F7F8FA.toInt()
-            val fgColor = if (isDarkMode) 0xE6FFFFFF.toInt() else 0xD91A1C1E.toInt()
-            val pillColor = if (isDarkMode) 0x66FFFFFF.toInt() else 0x4D1A1C1E.toInt()
-            val dividerColor = if (isDarkMode) 0x22FFFFFF.toInt() else 0x1A000000.toInt()
-
             val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = bgColor }
             canvas.drawRect(0f, 0f, width.toFloat(), captionH.toFloat(), bgPaint)
+            if (!showControls) {
+                return
+            }
 
-            val divPaint = Paint().apply { color = dividerColor }
-            canvas.drawRect(0f, (captionH - 2).toFloat(), width.toFloat(), captionH.toFloat(), divPaint)
+            val useDarkIcons = isLightColor(bgColor)
+            val fgColor = if (useDarkIcons) 0xD91A1C1E.toInt() else 0xE6FFFFFF.toInt()
+            val pillColor = when {
+                useDarkIcons && isFocused -> 0x991A1C1E.toInt()
+                useDarkIcons -> 0x4D1A1C1E.toInt()
+                isFocused -> 0xB3FFFFFF.toInt()
+                else -> 0x59FFFFFF.toInt()
+            }
 
-            val iconSize = (captionH * 0.65f).roundToInt().coerceIn(36, captionH - 16)
+            // Native layout_decor_caption_wr_1116 proportions (captionH=124 -> icon=81, sideMargin=22, pill=155x12)
+            val iconSize = (captionH * 81f / 124f).roundToInt().coerceIn(36, captionH - 16)
             val iconTop = (captionH - iconSize) / 2
-            val maxLeft = ((captionH - iconSize) / 2).coerceAtLeast(8)
+            val sideMargin = (captionH * 22f / 124f).roundToInt().coerceAtLeast(8)
+            val maxLeft = sideMargin
 
-            val minCenter = ((getMinButtonStartPx() + getMinButtonEndPx()) / 2f)
+            val baseCaptionH = getCaptionHeightPx().coerceAtLeast(1)
+            val captionScale = captionH.toFloat() / baseCaptionH.toFloat()
+            val minCenter = (((getMinButtonStartPx() + getMinButtonEndPx()) / 2f) * captionScale)
                 .takeIf { it > 0f }
                 ?: (captionH * 1.95f)
             val minLeft = (minCenter - iconSize / 2f).roundToInt()
 
-            val closeLeft = (width - ((captionH + iconSize) / 2)).coerceAtMost(width - iconSize - 8)
+            val closeLeft = (width - sideMargin - iconSize).coerceAtMost(width - iconSize - 8)
 
-            val maxDrawable = loadDrawableQuietly(ctx, if (isDarkMode) resMaxLight else resMaxDark)
-            val minDrawable = loadDrawableQuietly(ctx, if (isDarkMode) resMinLight else resMinDark)
-            val closeDrawable = loadDrawableQuietly(ctx, if (isDarkMode) resCloseLight else resCloseDark)
+            val maxDrawable = loadDrawableQuietly(ctx, if (useDarkIcons) resMaxDark else resMaxLight)
+            val minDrawable = loadDrawableQuietly(ctx, if (useDarkIcons) resMinDark else resMinLight)
+            val closeDrawable = loadDrawableQuietly(ctx, if (useDarkIcons) resCloseDark else resCloseLight)
+            val regionResId = when {
+                useDarkIcons && isFocused -> resRegionDarkFocused.takeIf { it != 0 } ?: resRegionDark
+                useDarkIcons -> resRegionDark
+                isFocused -> resRegionLightFocused.takeIf { it != 0 } ?: resRegionLight
+                else -> resRegionLight
+            }
+            val regionDrawable = loadDrawableQuietly(ctx, regionResId)
 
             if (maxDrawable != null) {
                 maxDrawable.setBounds(maxLeft, iconTop, maxLeft + iconSize, iconTop + iconSize)
@@ -2202,17 +2530,22 @@ class ManageFreeformCaptionHook : SystemServerHook {
                 drawCloseIcon(canvas, closeLeft, iconTop, iconSize, fgColor)
             }
 
-            val pillW = (captionH * 1.25f).coerceAtMost(width * 0.25f)
-            val pillH = (captionH * 0.10f).coerceAtLeast(8f)
-            val pillLeft = (width - pillW) / 2f
-            val pillTop = (captionH - pillH) / 2f
-            val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pillColor }
-            canvas.drawRoundRect(
-                RectF(pillLeft, pillTop, pillLeft + pillW, pillTop + pillH),
-                pillH / 2f,
-                pillH / 2f,
-                pillPaint,
-            )
+            val pillW = (captionH * 155f / 124f).roundToInt().coerceAtMost((width * 0.25f).roundToInt())
+            val pillH = (captionH * 12f / 124f).roundToInt().coerceAtLeast(8)
+            val pillLeft = (width - pillW) / 2
+            val pillTop = (captionH - pillH) / 2
+            if (regionDrawable != null) {
+                regionDrawable.setBounds(pillLeft, pillTop, pillLeft + pillW, pillTop + pillH)
+                regionDrawable.draw(canvas)
+            } else {
+                val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pillColor }
+                canvas.drawRoundRect(
+                    RectF(pillLeft.toFloat(), pillTop.toFloat(), (pillLeft + pillW).toFloat(), (pillTop + pillH).toFloat()),
+                    pillH / 2f,
+                    pillH / 2f,
+                    pillPaint,
+                )
+            }
         } finally {
             runCatching { surface.unlockCanvasAndPost(canvas) }
         }
@@ -2271,13 +2604,16 @@ class ManageFreeformCaptionHook : SystemServerHook {
         const val RESIZE_MODE_UNRESIZEABLE = 0
         const val WR_SUFFIX = "_WindowReply"
         const val DEFAULT_CAPTION_HEIGHT_PX = 124
+        const val ZTE_LAND_RATIO = 0.59f
+        const val CAPTION_SCALE_WEIGHT = 0.5f
+        const val MAX_CAPTION_SCALE_FACTOR = 1.5f
         const val DEFAULT_MIN_BTN_START_PX = 201.5f
         const val DEFAULT_MIN_BTN_END_PX = 282.1f
         const val DEFAULT_CORNER_RADIUS_PX = 40.0f
         const val INPUT_WINDOW_TYPE = 2022
         const val INPUT_CONFIG_NOT_FOCUSABLE = 4
         const val INPUT_DISPATCH_TIMEOUT_MS = 5000L
-        const val DOUBLE_TAP_MS = 280L
+        const val DOUBLE_TAP_MS = 300L
         const val DEFAULT_TOUCH_SLOP = 24.0
 
         val GECKO_ACTIVITY_CLASS_PREFIXES = arrayOf(
