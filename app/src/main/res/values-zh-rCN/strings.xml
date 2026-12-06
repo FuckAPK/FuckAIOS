@@ -20,6 +20,9 @@
     <string name="pref_installer_hijack_title">去除默认软件包安装器劫持</string>
     <string name="pref_installer_hijack_summary">解除安装 APK 时对系统自带安装器的强制重定向。</string>
 
+    <string name="pref_keep_high_power_alert_title">更新软件时不重置高耗电提醒</string>
+    <string name="pref_keep_high_power_alert_summary">拦截省电管理在应用覆盖更新时误删高耗电提醒配置，保留已关闭的提醒开关（真正卸载时仍正常清理）。</string>
+
     <string name="pref_vpn_speed_title">纠正 VPN 下网速翻倍</string>
     <string name="pref_vpn_speed_summary">从状态栏网速统计中扣除虚拟网卡流量。</string>
 

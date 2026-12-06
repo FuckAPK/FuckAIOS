@@ -185,6 +185,12 @@ private fun FeaturePreferencesList(
                     checked = featureStates[Feature.PACKAGE_INSTALLER_HIJACK] ?: true,
                     onCheckedChange = { onToggle(Feature.PACKAGE_INSTALLER_HIJACK, it) },
                 )
+                SwitchPreferenceItem(
+                    title = stringResource(R.string.pref_keep_high_power_alert_title),
+                    summary = stringResource(R.string.pref_keep_high_power_alert_summary),
+                    checked = featureStates[Feature.KEEP_HIGH_POWER_ALERT_ON_UPDATE] ?: true,
+                    onCheckedChange = { onToggle(Feature.KEEP_HIGH_POWER_ALERT_ON_UPDATE, it) },
+                )
             }
         }
 

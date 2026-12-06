@@ -19,6 +19,7 @@ object HookDispatcher {
         DisableGameLaunchAutoCleanHook(),
         RestoreClipboardOverlayHook(),
         FixFreeformCaptionHook(),
+        KeepHighPowerAlertOnUpdateHook(),
     )
 
     fun dispatchSystemServer(

@@ -21,6 +21,7 @@ enum class Feature(
     GAME_MODE_AUTO_CLEANUP("disable_game_mode_auto_cleanup"),
     FREEFORM_COMPAT("fix_freeform_compat"),
     FREEFORM_CAPTION("fix_freeform_caption"),
+    KEEP_HIGH_POWER_ALERT_ON_UPDATE("keep_high_power_alert_on_update"),
     ;
 
     companion object {
