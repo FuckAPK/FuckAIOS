@@ -1,0 +1,122 @@
+package org.lyaaz.fuckaios.config
+
+import android.content.SharedPreferences
+import android.util.Log
+import io.github.libxposed.api.XposedInterface
+import org.lyaaz.fuckaios.hook.ModuleLog
+import java.util.concurrent.atomic.AtomicBoolean
+
+object FeaturePrefs {
+    const val PREFS_NAME = "fuckaios_prefs"
+}
+
+enum class Feature(
+    val prefKey: String,
+    val defaultEnabled: Boolean = true,
+) {
+    STRONG_AUTH_TIMEOUT("disable_strong_auth_timeout"),
+    PACKAGE_INSTALLER_HIJACK("disable_package_installer_hijack"),
+    VPN_NETWORK_SPEED("fix_vpn_network_speed"),
+    CLIPBOARD_OVERLAY("restore_clipboard_overlay"),
+    GAME_MODE_AUTO_CLEANUP("disable_game_mode_auto_cleanup"),
+    FREEFORM_COMPAT("fix_freeform_compat"),
+    FREEFORM_CAPTION("fix_freeform_caption"),
+    ;
+
+    companion object {
+        private val byKey: Map<String, Feature> = entries.associateBy { it.prefKey }
+
+        fun fromKey(key: String): Feature? = byKey[key]
+    }
+}
+
+class ModuleConfig {
+
+    private val enabledFlags: Array<AtomicBoolean> = Array(Feature.entries.size) { index ->
+        AtomicBoolean(Feature.entries[index].defaultEnabled)
+    }
+
+    @Volatile
+    private var attachedPrefs: SharedPreferences? = null
+
+    @Volatile
+    private var attachedListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+
+    fun isEnabled(feature: Feature): Boolean = enabledFlags[feature.ordinal].get()
+
+    fun attach(module: XposedInterface) {
+        detach()
+        val prefs = runCatching {
+            module.getRemotePreferences(FeaturePrefs.PREFS_NAME)
+        }.onFailure { tr ->
+            ModuleLog.log(
+                module,
+                Log.WARN,
+                "[Config] remote preferences unavailable; using default feature states",
+                tr,
+            )
+        }.getOrNull() ?: return
+
+        refreshAll(prefs)
+
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
+            runCatching {
+                if (key == null) {
+                    refreshAll(sp)
+                    ModuleLog.log(
+                        module,
+                        Log.INFO,
+                        "[Config] remote preferences cleared; reloaded defaults (${formatSummary()})",
+                    )
+                } else {
+                    val feature = Feature.fromKey(key) ?: return@OnSharedPreferenceChangeListener
+                    val value = sp.getBoolean(feature.prefKey, feature.defaultEnabled)
+                    enabledFlags[feature.ordinal].set(value)
+                    ModuleLog.log(
+                        module,
+                        Log.INFO,
+                        "[Config] updated ${feature.prefKey}=$value",
+                    )
+                }
+            }.onFailure { tr ->
+                ModuleLog.log(module, Log.WARN, "[Config] failed to handle preference change for key=$key", tr)
+            }
+        }
+
+        runCatching {
+            prefs.registerOnSharedPreferenceChangeListener(listener)
+            attachedPrefs = prefs
+            attachedListener = listener
+            ModuleLog.log(
+                module,
+                Log.INFO,
+                "[Config] attached remote preferences (${formatSummary()})",
+            )
+        }.onFailure { tr ->
+            ModuleLog.log(module, Log.WARN, "[Config] failed to register preference change listener", tr)
+        }
+    }
+
+    fun detach() {
+        val prefs = attachedPrefs
+        val listener = attachedListener
+        attachedPrefs = null
+        attachedListener = null
+        if (prefs != null && listener != null) {
+            runCatching { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+        }
+    }
+
+    private fun refreshAll(prefs: SharedPreferences) {
+        for (feature in Feature.entries) {
+            val value = runCatching {
+                prefs.getBoolean(feature.prefKey, feature.defaultEnabled)
+            }.getOrDefault(feature.defaultEnabled)
+            enabledFlags[feature.ordinal].set(value)
+        }
+    }
+
+    private fun formatSummary(): String = Feature.entries.joinToString(", ") { feature ->
+        "${feature.prefKey}=${enabledFlags[feature.ordinal].get()}"
+    }
+}
