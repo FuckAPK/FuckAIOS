@@ -82,6 +82,7 @@ class ManageFreeformCaptionHook : SystemServerHook {
     private var taskGetDisplayIdMethod: Method? = null
     private var taskGetRootTaskMethod: Method? = null
     private var taskToggleToIconMethod: Method? = null
+    private var taskTouchAnimationMethod: Method? = null
     private var taskMakeSurfaceMethod: Method? = null
     private var taskIsNormalToHangAnimMethod: Method? = null
     private var taskGetSyncTransactionMethod: Method? = null
@@ -349,6 +350,9 @@ class ManageFreeformCaptionHook : SystemServerHook {
         taskGetDisplayIdMethod = taskClass.getMethod("getDisplayId")
         taskGetRootTaskMethod = taskClass.getMethod("getRootTask")
         taskToggleToIconMethod = taskClass.getDeclaredMethod("toggleFreeformToIconForWR")
+        taskTouchAnimationMethod = runCatching {
+            taskClass.getDeclaredMethod("touchTaskAnimation", Boolean::class.javaPrimitiveType)
+        }.getOrNull()
         taskMakeSurfaceMethod = windowContainerClass.getDeclaredMethod("makeSurface").apply {
             isAccessible = true
         }
@@ -1390,6 +1394,9 @@ class ManageFreeformCaptionHook : SystemServerHook {
                 downRawX = event.rawX
                 downRawY = event.rawY
                 dragStarted = false
+                if (hit.zone == TouchZone.CAPTION_DRAG) {
+                    dispatchTouchTaskAnimation(listener, hit.task, start = true)
+                }
                 true
             }
 
@@ -1432,6 +1439,9 @@ class ManageFreeformCaptionHook : SystemServerHook {
                 resetActivePointer()
                 if (task == null || zone == TouchZone.NONE) return false
 
+                if (zone == TouchZone.CAPTION_DRAG) {
+                    dispatchTouchTaskAnimation(listener, task, start = false)
+                }
                 if (!wasDragging) {
                     when (zone) {
                         TouchZone.BUTTON_MAXIMIZE -> {
@@ -1460,8 +1470,13 @@ class ManageFreeformCaptionHook : SystemServerHook {
             }
 
             MotionEvent.ACTION_CANCEL -> {
-                val hadActive = activeZone != TouchZone.NONE
+                val task = activeTaskRef?.get()
+                val zone = activeZone
+                val hadActive = zone != TouchZone.NONE
                 resetActivePointer()
+                if (task != null && zone == TouchZone.CAPTION_DRAG) {
+                    dispatchTouchTaskAnimation(listener, task, start = false)
+                }
                 hadActive
             }
 
@@ -1474,6 +1489,22 @@ class ManageFreeformCaptionHook : SystemServerHook {
         activeTaskId = -1
         activeZone = TouchZone.NONE
         dragStarted = false
+    }
+
+    private fun dispatchTouchTaskAnimation(listener: Any, task: Any, start: Boolean) {
+        val method = taskTouchAnimationMethod ?: return
+        runCatching {
+            val wms = tapListenerServiceField?.get(listener) ?: return
+            val animHandler = wmsAnimationHandlerField?.get(wms) as? Handler ?: return
+            val lock = wmsGlobalLockField?.get(wms) ?: return
+            animHandler.post {
+                runCatching {
+                    synchronized(lock) {
+                        method.invoke(task, start)
+                    }
+                }
+            }
+        }
     }
 
     private data class ManagedHit(
