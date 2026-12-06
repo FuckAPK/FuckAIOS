@@ -1,0 +1,39 @@
+<resources>
+    <string name="app_name">Fuck AIOS</string>
+    <string name="app_desc">努比亚星云 AIOS 2.0.26 系统增强模块</string>
+
+    <string name="status_connecting">正在连接 Xposed 服务…</string>
+    <string name="status_loading_prefs">正在加载配置…</string>
+    <string name="status_inactive_title">模块未激活</string>
+    <string name="status_inactive_desc">请在 LSPosed / Vector 管理器中启用 Fuck AIOS 并勾选所需作用域，然后重新打开设置。</string>
+    <string name="status_prefs_error_title">远程配置不可用</string>
+    <string name="status_prefs_error_desc">无法读取 Xposed 远程配置：%1$s</string>
+
+    <string name="category_system">系统</string>
+    <string name="category_systemui">状态栏与界面</string>
+    <string name="category_game">游戏空间</string>
+    <string name="category_freeform">小窗兼容</string>
+
+    <string name="pref_strong_auth_title">去除 72 小时强认证密码限制</string>
+    <string name="pref_strong_auth_summary">阻止系统定时强制要求输入锁屏密码，保留开机首解与主动锁定。</string>
+
+    <string name="pref_installer_hijack_title">去除默认软件包安装器劫持</string>
+    <string name="pref_installer_hijack_summary">解除安装 APK 时对系统自带安装器的强制重定向。</string>
+
+    <string name="pref_vpn_speed_title">纠正 VPN 下网速翻倍</string>
+    <string name="pref_vpn_speed_summary">从状态栏网速统计中扣除虚拟网卡流量。</string>
+
+    <string name="pref_clipboard_overlay_title">还原原生剪切板悬浮窗</string>
+    <string name="pref_clipboard_overlay_summary">解除国内版屏蔽，恢复 AOSP 剪切板预览与编辑悬浮窗。</string>
+
+    <string name="pref_game_cleanup_title">禁用游戏模式自动后台清理</string>
+    <string name="pref_game_cleanup_summary">阻止进游戏时及 3 分钟定时自动查杀后台，保留侧边栏手动清理。</string>
+
+    <string name="pref_freeform_compat_title">强开小窗与原生比例适配</string>
+    <string name="pref_freeform_compat_summary">解除小窗应用白名单限制，并为强开的非缩放应用保持原生屏幕比例。</string>
+
+    <string name="pref_freeform_caption_title">修复小窗顶部系统按钮</string>
+    <string name="pref_freeform_caption_summary">隔离应用自定义布局工厂以修复标题栏按钮错位（需在管理器中勾选对应应用作用域）。</string>
+
+    <string name="settings_footer">v%1$s · %2$s\n开关更改即时生效，无需重启</string>
+</resources>

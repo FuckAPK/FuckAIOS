@@ -1,0 +1,39 @@
+<resources>
+    <string name="app_name">Fuck AIOS</string>
+    <string name="app_desc">System enhancements for nubia Nebula AIOS 2.0.26</string>
+
+    <string name="status_connecting">Connecting to Xposed service…</string>
+    <string name="status_loading_prefs">Loading preferences…</string>
+    <string name="status_inactive_title">Module Not Active</string>
+    <string name="status_inactive_desc">Enable Fuck AIOS in LSPosed / Vector Manager and select the required scopes, then reopen settings.</string>
+    <string name="status_prefs_error_title">Remote Preferences Unavailable</string>
+    <string name="status_prefs_error_desc">Failed to access Xposed remote preferences: %1$s</string>
+
+    <string name="category_system">System</string>
+    <string name="category_systemui">Status Bar &amp; System UI</string>
+    <string name="category_game">Game Space</string>
+    <string name="category_freeform">Freeform Window</string>
+
+    <string name="pref_strong_auth_title">Disable 72h Strong Auth Timeout</string>
+    <string name="pref_strong_auth_summary">Prevent periodic forced password prompts while keeping first-boot unlock and Lockdown intact.</string>
+
+    <string name="pref_installer_hijack_title">Remove Package Installer Hijack</string>
+    <string name="pref_installer_hijack_summary">Stop redirecting APK installations to the built-in system installer.</string>
+
+    <string name="pref_vpn_speed_title">Fix Doubled VPN Network Speed</string>
+    <string name="pref_vpn_speed_summary">Subtract virtual VPN interface traffic from status bar speed measurements.</string>
+
+    <string name="pref_clipboard_overlay_title">Restore Native Clipboard Overlay</string>
+    <string name="pref_clipboard_overlay_summary">Re-enable the AOSP clipboard preview and edit overlay suppressed on domestic ROMs.</string>
+
+    <string name="pref_game_cleanup_title">Disable Game Mode Auto Cleanup</string>
+    <string name="pref_game_cleanup_summary">Block automatic background killing on game launch and 3-minute intervals while keeping manual sidebar clean working.</string>
+
+    <string name="pref_freeform_compat_title">Force Freeform &amp; Native Aspect Ratio</string>
+    <string name="pref_freeform_compat_summary">Unlock the freeform whitelist and preserve native screen aspect ratio for force-unlocked unresizeable apps.</string>
+
+    <string name="pref_freeform_caption_title">Fix Freeform Caption Buttons</string>
+    <string name="pref_freeform_caption_summary">Bypass custom Activity LayoutInflater factories when inflating the freeform caption bar (requires selecting target app in manager scope).</string>
+
+    <string name="settings_footer">v%1$s · %2$s\nChanges take effect immediately</string>
+</resources>
