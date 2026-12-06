@@ -1,5 +1,6 @@
 package org.lyaaz.fuckaios.hook
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.view.LayoutInflater
 import io.github.libxposed.api.XposedInterface
@@ -22,6 +23,7 @@ class FixFreeformCaptionHook : PackageHook {
         return isFirstPackage && packageName !in EXCLUDED_PACKAGES
     }
 
+    @SuppressLint("BlockedPrivateApi")
     override fun hook(context: PackageHookContext) {
         val decorViewClass = Class.forName(
             "com.android.internal.policy.DecorView",
