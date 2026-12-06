@@ -327,7 +327,63 @@ class FixFreeformCompatHook : SystemServerHook {
             },
         )
 
-        // 4. Exit hang / orientation switch / icon restore while in freeform
+        // 4. Enter/exit hang, orientation switch, and icon restore while in freeform
+        val performHangMethod = runCatching {
+            modifierClass.getDeclaredMethod(
+                "performHangForWr",
+                displayContentClass,
+                Rect::class.java,
+                activityRecordClass,
+                wmsClass,
+                Int::class.javaPrimitiveType,
+                Boolean::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+            )
+        }.getOrNull()
+        if (performHangMethod != null) {
+            context.hookMethod(
+                executable = performHangMethod,
+                localId = "wm_wr_enter_hang",
+                hooker = XposedInterface.Hooker { chain ->
+                    if (!context.isFeatureEnabled(Feature.FREEFORM_COMPAT)) {
+                        return@Hooker chain.proceed()
+                    }
+                    val activityRecord = chain.getArg(2)
+                    if (!isForceUnlockedUnresizeable(activityRecord)) {
+                        return@Hooker chain.proceed()
+                    }
+                    withNativeAspectContext { chain.proceed() }
+                },
+            )
+        }
+
+        val performHangInDragMethod = runCatching {
+            modifierClass.getDeclaredMethod(
+                "performHangWhenInHangStateForWr",
+                displayContentClass,
+                Rect::class.java,
+                activityRecordClass,
+                wmsClass,
+                Int::class.javaPrimitiveType,
+            )
+        }.getOrNull()
+        if (performHangInDragMethod != null) {
+            context.hookMethod(
+                executable = performHangInDragMethod,
+                localId = "wm_wr_enter_hang_in_drag",
+                hooker = XposedInterface.Hooker { chain ->
+                    if (!context.isFeatureEnabled(Feature.FREEFORM_COMPAT)) {
+                        return@Hooker chain.proceed()
+                    }
+                    val activityRecord = chain.getArg(2)
+                    if (!isForceUnlockedUnresizeable(activityRecord)) {
+                        return@Hooker chain.proceed()
+                    }
+                    withNativeAspectContext { chain.proceed() }
+                },
+            )
+        }
+
         val performExitHangMethod = runCatching {
             modifierClass.getDeclaredMethod(
                 "performExitHangForWr",
@@ -580,6 +636,7 @@ class FixFreeformCompatHook : SystemServerHook {
                     isTaskLandscape = isTaskLandscape,
                     origBounds = result,
                     usedScale = usedScale,
+                    isHang = isHang,
                 )
             },
         )
@@ -749,14 +806,29 @@ class FixFreeformCompatHook : SystemServerHook {
         val newScale = if (isHang) origScale else computeNativeScale(context, isTaskLandscape, origScale)
         val origVisualW = origBounds.width() * origScale
         val origVisualH = origBounds.height() * origScale
-        val centerX = origBounds.left + origVisualW / 2f
-        val centerY = origBounds.top + origVisualH / 2f
         val newVisualW = dims.targetW * newScale
         val newVisualH = dims.targetH * newScale
         val maxLeft = (dims.screenW - newVisualW).roundToInt().coerceAtLeast(0)
         val maxTop = (dims.screenH - newVisualH).roundToInt().coerceAtLeast(0)
-        val newLeft = (centerX - newVisualW / 2f).roundToInt().coerceIn(0, maxLeft)
-        val newTop = (centerY - newVisualH / 2f).roundToInt().coerceIn(0, maxTop)
+        val newLeft = if (isHang) {
+            val origRightEdge = origBounds.left + origVisualW
+            val rightSpace = dims.screenW - origRightEdge
+            if (origBounds.left > rightSpace) {
+                val rightMargin = rightSpace.roundToInt().coerceAtLeast(0)
+                (dims.screenW - rightMargin - newVisualW).roundToInt().coerceIn(0, maxLeft)
+            } else {
+                origBounds.left.coerceIn(0, maxLeft)
+            }
+        } else {
+            val centerX = origBounds.left + origVisualW / 2f
+            (centerX - newVisualW / 2f).roundToInt().coerceIn(0, maxLeft)
+        }
+        val newTop = if (isHang) {
+            origBounds.top.coerceIn(0, maxTop)
+        } else {
+            val centerY = origBounds.top + origVisualH / 2f
+            (centerY - newVisualH / 2f).roundToInt().coerceIn(0, maxTop)
+        }
         return Rect(newLeft, newTop, newLeft + dims.targetW, newTop + dims.targetH) to newScale
     }
 
@@ -765,18 +837,34 @@ class FixFreeformCompatHook : SystemServerHook {
         isTaskLandscape: Boolean,
         origBounds: Rect,
         usedScale: Float,
+        isHang: Boolean,
     ): Rect {
         val dims = computeNativeDimensions(context, isTaskLandscape)
         val origVisualW = origBounds.width() * usedScale
         val origVisualH = origBounds.height() * usedScale
-        val centerX = origBounds.left + origVisualW / 2f
-        val centerY = origBounds.top + origVisualH / 2f
         val newVisualW = dims.targetW * usedScale
         val newVisualH = dims.targetH * usedScale
         val maxLeft = (dims.screenW - newVisualW).roundToInt().coerceAtLeast(0)
         val maxTop = (dims.screenH - newVisualH).roundToInt().coerceAtLeast(0)
-        val newLeft = (centerX - newVisualW / 2f).roundToInt().coerceIn(0, maxLeft)
-        val newTop = (centerY - newVisualH / 2f).roundToInt().coerceIn(0, maxTop)
+        val newLeft = if (isHang) {
+            val origRightEdge = origBounds.left + origVisualW
+            val rightSpace = dims.screenW - origRightEdge
+            if (origBounds.left > rightSpace) {
+                val rightMargin = rightSpace.roundToInt().coerceAtLeast(0)
+                (dims.screenW - rightMargin - newVisualW).roundToInt().coerceIn(0, maxLeft)
+            } else {
+                origBounds.left.coerceIn(0, maxLeft)
+            }
+        } else {
+            val centerX = origBounds.left + origVisualW / 2f
+            (centerX - newVisualW / 2f).roundToInt().coerceIn(0, maxLeft)
+        }
+        val newTop = if (isHang) {
+            origBounds.top.coerceIn(0, maxTop)
+        } else {
+            val centerY = origBounds.top + origVisualH / 2f
+            (centerY - newVisualH / 2f).roundToInt().coerceIn(0, maxTop)
+        }
         return Rect(newLeft, newTop, newLeft + dims.targetW, newTop + dims.targetH)
     }
 
@@ -862,6 +950,32 @@ class FixFreeformCompatHook : SystemServerHook {
                 Rect::class.java,
                 Boolean::class.javaPrimitiveType!!,
                 Boolean::class.javaPrimitiveType!!,
+            )
+            deoptimizeQuietly(
+                context,
+                modifierClass,
+                "performHangForWr",
+                displayContentClass,
+                Rect::class.java,
+                activityRecordClass,
+                wmsClass,
+            )
+            deoptimizeQuietly(
+                context,
+                modifierClass,
+                "performHangForWr",
+                displayContentClass,
+                Rect::class.java,
+                activityRecordClass,
+                wmsClass,
+                Int::class.javaPrimitiveType!!,
+                Boolean::class.javaPrimitiveType!!,
+            )
+            deoptimizeQuietly(
+                context,
+                taskClass,
+                "changeToHangInDragAnim",
+                activityRecordClass,
             )
             deoptimizeQuietly(
                 context,
