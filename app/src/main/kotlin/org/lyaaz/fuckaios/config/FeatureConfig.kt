@@ -22,6 +22,7 @@ enum class Feature(
     FREEFORM_COMPAT("fix_freeform_compat"),
     FREEFORM_CAPTION("fix_freeform_caption"),
     KEEP_HIGH_POWER_ALERT_ON_UPDATE("keep_high_power_alert_on_update"),
+    UNLOCK_DOUBLE_APP("unlock_double_app"),
     ;
 
     companion object {

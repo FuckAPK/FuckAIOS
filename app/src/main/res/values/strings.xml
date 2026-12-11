@@ -23,6 +23,9 @@
     <string name="pref_keep_high_power_alert_title">Preserve High Power Alert on Update</string>
     <string name="pref_keep_high_power_alert_summary">Ignore PACKAGE_REMOVED with EXTRA_REPLACING in PowerSaveMode so disabled high power alerts persist across app updates.</string>
 
+    <string name="pref_unlock_double_app_title">Unlock All Third-Party Double Apps</string>
+    <string name="pref_unlock_double_app_summary">Allow cloning all launchable third-party apps in Double App settings, remove low-RAM count limits, and keep system resolver and 999→0 fallback lists in sync.</string>
+
     <string name="pref_vpn_speed_title">Fix Doubled VPN Network Speed</string>
     <string name="pref_vpn_speed_summary">Subtract virtual VPN interface traffic from status bar speed measurements.</string>
 

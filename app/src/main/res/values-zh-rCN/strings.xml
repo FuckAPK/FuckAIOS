@@ -23,6 +23,9 @@
     <string name="pref_keep_high_power_alert_title">更新软件时不重置高耗电提醒</string>
     <string name="pref_keep_high_power_alert_summary">拦截省电管理在应用覆盖更新时误删高耗电提醒配置，保留已关闭的提醒开关（真正卸载时仍正常清理）。</string>
 
+    <string name="pref_unlock_double_app_title">放开应用分身支持</string>
+    <string name="pref_unlock_double_app_summary">在应用分身中放开所有可启动的第三方应用，解除低内存分身数量限制，并同步更新系统分身列表与跨应用选择器。</string>
+
     <string name="pref_vpn_speed_title">纠正 VPN 下网速翻倍</string>
     <string name="pref_vpn_speed_summary">从状态栏网速统计中扣除虚拟网卡流量。</string>
 

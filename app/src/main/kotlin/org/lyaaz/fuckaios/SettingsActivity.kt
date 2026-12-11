@@ -191,6 +191,12 @@ private fun FeaturePreferencesList(
                     checked = featureStates[Feature.KEEP_HIGH_POWER_ALERT_ON_UPDATE] ?: true,
                     onCheckedChange = { onToggle(Feature.KEEP_HIGH_POWER_ALERT_ON_UPDATE, it) },
                 )
+                SwitchPreferenceItem(
+                    title = stringResource(R.string.pref_unlock_double_app_title),
+                    summary = stringResource(R.string.pref_unlock_double_app_summary),
+                    checked = featureStates[Feature.UNLOCK_DOUBLE_APP] ?: true,
+                    onCheckedChange = { onToggle(Feature.UNLOCK_DOUBLE_APP, it) },
+                )
             }
         }
 

@@ -16,6 +16,7 @@ object HookDispatcher {
         DisableGameModeBgCleanupHook(),
         FixFreeformCompatHook(),
         ManageFreeformCaptionHook(),
+        SyncDoubleAppResolverHook(),
     )
 
     private val packageHooks: List<PackageHook> = listOf(
@@ -24,6 +25,7 @@ object HookDispatcher {
         RestoreClipboardOverlayHook(),
         FixFreeformCaptionHook(),
         KeepHighPowerAlertOnUpdateHook(),
+        UnlockDoubleAppHook(),
     )
 
     fun findRecordedHandle(fullId: String, executable: Executable): XposedInterface.HookHandle? {
