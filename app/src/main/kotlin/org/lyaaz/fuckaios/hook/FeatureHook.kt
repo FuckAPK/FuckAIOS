@@ -143,8 +143,7 @@ sealed class BaseHookContext(
         hooker: Hooker,
     ): HookHandle {
         val fullId = "$featureName:$localId"
-        val supportsApi102 = module.apiVersion >= XposedInterface.API_102
-        if (supportsApi102 && hotReloadRegistry != null) {
+        if (module.apiVersion >= XposedInterface.API_102 && hotReloadRegistry != null) {
             val oldHandle = hotReloadRegistry.findMatchingHandle(fullId, executable)
             if (oldHandle != null) {
                 val replaced = oldHandle.replaceHook(hooker)
@@ -163,7 +162,7 @@ sealed class BaseHookContext(
         val builder = module.hook(executable)
             .setPriority(priority)
             .setExceptionMode(exceptionMode)
-        if (supportsApi102) {
+        if (module.apiVersion >= XposedInterface.API_102) {
             builder.setId(fullId)
         }
         return builder.intercept(hooker).also { handle ->

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- Xposed hooks inherently access hidden/internal framework and OEM APIs via reflection. -->
+    <issue id="PrivateApi">
+        <ignore path="**/hook/**" />
+    </issue>
+    <issue id="DiscouragedPrivateApi">
+        <ignore path="**/hook/**" />
+    </issue>
+</lint>

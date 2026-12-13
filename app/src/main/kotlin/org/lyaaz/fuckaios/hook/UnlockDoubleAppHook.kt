@@ -1,5 +1,6 @@
 package org.lyaaz.fuckaios.hook
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -125,6 +126,8 @@ class UnlockDoubleAppHook : PackageHook {
         context.logI("hooked $UPDATE_UTILS_CLASS successfully (process=${context.processName})")
     }
 
+    // Runs inside com.zte.doubleapp (system app with package visibility), not the module's own process.
+    @SuppressLint("QueryPermissionsNeeded")
     private fun buildUnlockedSupportApps(
         instance: Any?,
         contextField: Field,

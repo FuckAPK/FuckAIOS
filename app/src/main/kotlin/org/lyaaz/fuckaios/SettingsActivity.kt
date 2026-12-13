@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
 import io.github.libxposed.service.XposedService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -161,7 +162,7 @@ private fun FeaturePreferencesList(
 
     fun onToggle(feature: Feature, enabled: Boolean) {
         featureStates = featureStates + (feature to enabled)
-        prefs.edit().putBoolean(feature.prefKey, enabled).apply()
+        prefs.edit { putBoolean(feature.prefKey, enabled) }
     }
 
     val frameworkInfo = remember(service) {

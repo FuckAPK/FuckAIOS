@@ -1,5 +1,6 @@
 package org.lyaaz.fuckaios.hook
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.LinkProperties
@@ -111,6 +112,8 @@ class FixVpnNetworkSpeedHook : PackageHook {
         callbackNetworkIfaces.clear()
     }
 
+    // Runs inside com.android.systemui, which already holds ACCESS_NETWORK_STATE.
+    @SuppressLint("MissingPermission")
     private fun ensureVpnNetworkCallbackRegistered(context: PackageHookContext) {
         if (registeredCallback != null || callbackRegistrationAttempted.get()) {
             return

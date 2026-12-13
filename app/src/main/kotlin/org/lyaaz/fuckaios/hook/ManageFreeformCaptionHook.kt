@@ -26,6 +26,7 @@ import android.view.Surface
 import android.view.SurfaceControl
 import android.view.ViewConfiguration
 import android.view.WindowManager
+import androidx.core.graphics.withScale
 import io.github.libxposed.api.XposedInterface
 import org.lyaaz.fuckaios.config.Feature
 import java.lang.ref.WeakReference
@@ -2003,6 +2004,7 @@ class ManageFreeformCaptionHook : SystemServerHook {
             val win = taskTopVisibleAppMainWindowMethod?.invoke(rootTask) ?: return@runCatching false
             val attrs = windowStateAttrsField?.get(win) as? WindowManager.LayoutParams
                 ?: return@runCatching false
+            @Suppress("DEPRECATION")
             (attrs.flags and WindowManager.LayoutParams.FLAG_FULLSCREEN) != 0
         }.getOrDefault(false)
         if (isFullscreenWindow) {
@@ -2466,11 +2468,10 @@ class ManageFreeformCaptionHook : SystemServerHook {
             canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
             val nativeDrawable = loadDrawableQuietly(ctx, resolveNativeBorderDrawableId(highlight, isDarkMode))
             if (nativeDrawable != null) {
-                canvas.save()
-                canvas.scale(bufW.toFloat() / fullWidth.toFloat(), bufH.toFloat() / fullHeight.toFloat())
-                nativeDrawable.setBounds(0, 0, fullWidth, fullHeight)
-                nativeDrawable.draw(canvas)
-                canvas.restore()
+                canvas.withScale(bufW.toFloat() / fullWidth.toFloat(), bufH.toFloat() / fullHeight.toFloat()) {
+                    nativeDrawable.setBounds(0, 0, fullWidth, fullHeight)
+                    nativeDrawable.draw(this)
+                }
                 return
             }
 
@@ -2592,6 +2593,8 @@ class ManageFreeformCaptionHook : SystemServerHook {
         }
     }
 
+    // Runs inside system_server on API 34+; use framework Context.getDrawable directly instead of AppCompat.
+    @SuppressLint("UseCompatLoadingForDrawables")
     private fun loadDrawableQuietly(ctx: Context, resId: Int): Drawable? {
         if (resId == 0) return null
         return runCatching { ctx.getDrawable(resId)?.mutate() }.getOrNull()
