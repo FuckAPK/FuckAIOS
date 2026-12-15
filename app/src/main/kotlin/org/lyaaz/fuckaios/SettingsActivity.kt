@@ -226,6 +226,12 @@ private fun FeaturePreferencesList(
                     checked = featureStates[Feature.GAME_MODE_AUTO_CLEANUP] ?: true,
                     onCheckedChange = { onToggle(Feature.GAME_MODE_AUTO_CLEANUP, it) },
                 )
+                SwitchPreferenceItem(
+                    title = stringResource(R.string.pref_unlock_super_resolution_title),
+                    summary = stringResource(R.string.pref_unlock_super_resolution_summary),
+                    checked = featureStates[Feature.UNLOCK_SUPER_RESOLUTION] ?: true,
+                    onCheckedChange = { onToggle(Feature.UNLOCK_SUPER_RESOLUTION, it) },
+                )
             }
         }
 

@@ -4,6 +4,7 @@ import android.content.SharedPreferences
 import android.util.Log
 import io.github.libxposed.api.XposedInterface
 import org.lyaaz.fuckaios.hook.ModuleLog
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 
 object FeaturePrefs {
@@ -19,6 +20,7 @@ enum class Feature(
     VPN_NETWORK_SPEED("fix_vpn_network_speed"),
     CLIPBOARD_OVERLAY("restore_clipboard_overlay"),
     GAME_MODE_AUTO_CLEANUP("disable_game_mode_auto_cleanup"),
+    UNLOCK_SUPER_RESOLUTION("unlock_super_resolution"),
     FREEFORM_COMPAT("fix_freeform_compat"),
     FREEFORM_CAPTION("fix_freeform_caption"),
     KEEP_HIGH_POWER_ALERT_ON_UPDATE("keep_high_power_alert_on_update"),
@@ -37,6 +39,7 @@ class ModuleConfig {
     private val enabledFlags: Array<AtomicBoolean> = Array(Feature.entries.size) { index ->
         AtomicBoolean(Feature.entries[index].defaultEnabled)
     }
+    private val changeListeners = CopyOnWriteArrayList<(Feature, Boolean) -> Unit>()
 
     @Volatile
     private var attachedPrefs: SharedPreferences? = null
@@ -45,6 +48,14 @@ class ModuleConfig {
     private var attachedListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
 
     fun isEnabled(feature: Feature): Boolean = enabledFlags[feature.ordinal].get()
+
+    fun addChangeListener(listener: (Feature, Boolean) -> Unit) {
+        changeListeners.addIfAbsent(listener)
+    }
+
+    fun removeChangeListener(listener: (Feature, Boolean) -> Unit) {
+        changeListeners.remove(listener)
+    }
 
     fun attach(module: XposedInterface) {
         detach()
@@ -64,21 +75,27 @@ class ModuleConfig {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
             runCatching {
                 if (key == null) {
-                    refreshAll(sp)
+                    val changed = refreshAll(sp)
                     ModuleLog.log(
                         module,
                         Log.INFO,
                         "[Config] remote preferences cleared; reloaded defaults (${formatSummary()})",
                     )
+                    for ((feature, value) in changed) {
+                        notifyListeners(module, feature, value)
+                    }
                 } else {
                     val feature = Feature.fromKey(key) ?: return@OnSharedPreferenceChangeListener
                     val value = sp.getBoolean(feature.prefKey, feature.defaultEnabled)
-                    enabledFlags[feature.ordinal].set(value)
+                    val previous = enabledFlags[feature.ordinal].getAndSet(value)
                     ModuleLog.log(
                         module,
                         Log.INFO,
                         "[Config] updated ${feature.prefKey}=$value",
                     )
+                    if (previous != value) {
+                        notifyListeners(module, feature, value)
+                    }
                 }
             }.onFailure { tr ->
                 ModuleLog.log(module, Log.WARN, "[Config] failed to handle preference change for key=$key", tr)
@@ -109,12 +126,32 @@ class ModuleConfig {
         }
     }
 
-    private fun refreshAll(prefs: SharedPreferences) {
+    private fun refreshAll(prefs: SharedPreferences): List<Pair<Feature, Boolean>> {
+        val changed = ArrayList<Pair<Feature, Boolean>>()
         for (feature in Feature.entries) {
             val value = runCatching {
                 prefs.getBoolean(feature.prefKey, feature.defaultEnabled)
             }.getOrDefault(feature.defaultEnabled)
-            enabledFlags[feature.ordinal].set(value)
+            val previous = enabledFlags[feature.ordinal].getAndSet(value)
+            if (previous != value) {
+                changed.add(feature to value)
+            }
+        }
+        return changed
+    }
+
+    private fun notifyListeners(module: XposedInterface, feature: Feature, enabled: Boolean) {
+        for (listener in changeListeners) {
+            runCatching {
+                listener(feature, enabled)
+            }.onFailure { tr ->
+                ModuleLog.log(
+                    module,
+                    Log.WARN,
+                    "[Config] change listener failed for ${feature.prefKey}=$enabled",
+                    tr,
+                )
+            }
         }
     }
 

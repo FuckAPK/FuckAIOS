@@ -35,6 +35,9 @@
     <string name="pref_game_cleanup_title">禁用游戏模式自动后台清理</string>
     <string name="pref_game_cleanup_summary">阻止进游戏时及 3 分钟定时自动查杀后台，保留侧边栏手动清理。</string>
 
+    <string name="pref_unlock_super_resolution_title">解除超境画质游戏限制</string>
+    <string name="pref_unlock_super_resolution_summary">开启全游戏 GFRC 开关，为所有已加入游戏空间的游戏解锁超境画质及全部画质/插帧档位。</string>
+
     <string name="pref_freeform_compat_title">强开小窗与原生比例适配</string>
     <string name="pref_freeform_compat_summary">解除小窗应用白名单限制，并为强开的非缩放应用保持原生屏幕比例。</string>
 

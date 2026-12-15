@@ -14,6 +14,7 @@ object HookDispatcher {
         DisableStrongAuthTimeoutHook(),
         DisablePackageInstallerHijackHook(),
         DisableGameModeBgCleanupHook(),
+        UnlockSuperResolutionHook(),
         FixFreeformCompatHook(),
         ManageFreeformCaptionHook(),
         SyncDoubleAppResolverHook(),

@@ -35,6 +35,9 @@
     <string name="pref_game_cleanup_title">Disable Game Mode Auto Cleanup</string>
     <string name="pref_game_cleanup_summary">Block automatic background killing on game launch and 3-minute intervals while keeping manual sidebar clean working.</string>
 
+    <string name="pref_unlock_super_resolution_title">Unlock Super Resolution for All Games</string>
+    <string name="pref_unlock_super_resolution_summary">Enable full-game GFRC mode so all games in Game Space unlock Super Resolution and AI Frame Interpolation across all tiers.</string>
+
     <string name="pref_freeform_compat_title">Force Freeform &amp; Native Aspect Ratio</string>
     <string name="pref_freeform_compat_summary">Unlock the freeform whitelist and preserve native screen aspect ratio for force-unlocked unresizeable apps.</string>
 
