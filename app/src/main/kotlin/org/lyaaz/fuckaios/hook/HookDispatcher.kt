@@ -18,6 +18,7 @@ object HookDispatcher {
         FixFreeformCompatHook(),
         ManageFreeformCaptionHook(),
         SyncDoubleAppResolverHook(),
+        UnlockCnGmsHook(),
     )
 
     private val packageHooks: List<PackageHook> = listOf(

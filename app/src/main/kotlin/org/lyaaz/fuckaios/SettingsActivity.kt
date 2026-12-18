@@ -198,6 +198,12 @@ private fun FeaturePreferencesList(
                     checked = featureStates[Feature.UNLOCK_DOUBLE_APP] ?: true,
                     onCheckedChange = { onToggle(Feature.UNLOCK_DOUBLE_APP, it) },
                 )
+                SwitchPreferenceItem(
+                    title = stringResource(R.string.pref_unlock_cn_gms_title),
+                    summary = stringResource(R.string.pref_unlock_cn_gms_summary),
+                    checked = featureStates[Feature.UNLOCK_CN_GMS] ?: true,
+                    onCheckedChange = { onToggle(Feature.UNLOCK_CN_GMS, it) },
+                )
             }
         }
 
