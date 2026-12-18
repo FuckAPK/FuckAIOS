@@ -15,9 +15,10 @@ import java.lang.reflect.Method
  * etc.) by hiding `cn.google.services` and `com.google.android.feature.services_updater` from
  * PackageManagerService.
  *
- * When toggled at runtime, invalidates the cross-process `hasSystemFeature` cache and restarts
- * `com.google.android.gms` so GMS re-evaluates `DeviceProperties.isLatchsky` and updates its
- * component states without requiring a reboot.
+ * When toggled at runtime, invalidates the cross-process `hasSystemFeature` cache, restarts
+ * `com.google.android.gms` and `com.android.vending`, and clears their caches so GMS and Play Store
+ * immediately re-evaluate CN restrictions and refresh server-side update checks without requiring
+ * a reboot.
  */
 class UnlockCnGmsHook : SystemServerHook {
 
@@ -153,7 +154,8 @@ class UnlockCnGmsHook : SystemServerHook {
 
         val runnable = Runnable {
             invalidateHasSystemFeatureCache(context, "pref_changed(enabled=$enabled)")
-            restartGmsPackage(context, enabled)
+            forceStopPackages(context, enabled)
+            clearPackageCaches(context, enabled)
         }
         pendingRefreshHandler = handler
         pendingRefreshRunnable = runnable
@@ -174,13 +176,13 @@ class UnlockCnGmsHook : SystemServerHook {
         }
     }
 
-    private fun restartGmsPackage(context: SystemServerHookContext, enabled: Boolean) {
+    private fun forceStopPackages(context: SystemServerHookContext, enabled: Boolean) {
         val token = Binder.clearCallingIdentity()
         try {
             val smClass = Class.forName(SERVICE_MANAGER_CLASS, false, context.classLoader)
             val amBinder = smClass.getMethod("getService", String::class.java).invoke(null, "activity")
             if (amBinder == null) {
-                context.logW("activity service unavailable; skipping GMS restart")
+                context.logW("activity service unavailable; skipping package restarts")
                 return
             }
             val forceStopMethod = amBinder.javaClass.getMethod(
@@ -188,13 +190,71 @@ class UnlockCnGmsHook : SystemServerHook {
                 String::class.java,
                 Int::class.javaPrimitiveType,
             )
-            forceStopMethod.invoke(amBinder, GMS_PACKAGE, USER_ALL)
-            context.logI("restarted $GMS_PACKAGE for runtime refresh (enabled=$enabled)")
+            for (pkg in REFRESH_PACKAGES) {
+                runCatching {
+                    forceStopMethod.invoke(amBinder, pkg, USER_ALL)
+                    context.logI("restarted $pkg for runtime refresh (enabled=$enabled)")
+                }.onFailure { tr ->
+                    context.logW("failed to restart $pkg", tr)
+                }
+            }
         } catch (tr: Throwable) {
-            context.logW("failed to restart $GMS_PACKAGE", tr)
+            context.logW("failed to resolve ActivityManager.forceStopPackage", tr)
         } finally {
             Binder.restoreCallingIdentity(token)
         }
+    }
+
+    private fun clearPackageCaches(context: SystemServerHookContext, enabled: Boolean) {
+        val token = Binder.clearCallingIdentity()
+        try {
+            val smClass = Class.forName(SERVICE_MANAGER_CLASS, false, context.classLoader)
+            val pmBinder = smClass.getMethod("getService", String::class.java).invoke(null, "package")
+            if (pmBinder == null) {
+                context.logW("package service unavailable; skipping cache clears")
+                return
+            }
+            val observerClass = Class.forName(IPACKAGE_DATA_OBSERVER_CLASS, false, context.classLoader)
+            val deleteCacheMethod = pmBinder.javaClass.getMethod(
+                "deleteApplicationCacheFilesAsUser",
+                String::class.java,
+                Int::class.javaPrimitiveType,
+                observerClass,
+            )
+            val userIds = resolveUserIds(context.classLoader)
+            for (pkg in REFRESH_PACKAGES) {
+                val clearedUsers = ArrayList<Int>(userIds.size)
+                for (userId in userIds) {
+                    runCatching {
+                        deleteCacheMethod.invoke(pmBinder, pkg, userId, null)
+                        clearedUsers.add(userId)
+                    }.onFailure { tr ->
+                        context.logW("failed to clear cache for $pkg (userId=$userId)", tr)
+                    }
+                }
+                if (clearedUsers.isNotEmpty()) {
+                    context.logI(
+                        "scheduled cache clear for $pkg " +
+                            "(users=${clearedUsers.joinToString(",")}, enabled=$enabled)",
+                    )
+                }
+            }
+        } catch (tr: Throwable) {
+            context.logW("failed to resolve PackageManager.deleteApplicationCacheFilesAsUser", tr)
+        } finally {
+            Binder.restoreCallingIdentity(token)
+        }
+    }
+
+    private fun resolveUserIds(classLoader: ClassLoader): IntArray {
+        val ids = runCatching {
+            val localServicesClass = Class.forName(LOCAL_SERVICES_CLASS, false, classLoader)
+            val umiClass = Class.forName(USER_MANAGER_INTERNAL_CLASS, false, classLoader)
+            val umi = localServicesClass.getMethod("getService", Class::class.java).invoke(null, umiClass)
+                ?: return@runCatching null
+            (umiClass.getMethod("getUserIds").invoke(umi) as? IntArray)?.filter { it >= 0 }?.toIntArray()
+        }.getOrNull()
+        return if (ids != null && ids.isNotEmpty()) ids else intArrayOf(USER_SYSTEM)
     }
 
     private fun resolveBackgroundHandler(classLoader: ClassLoader): Handler {
@@ -232,11 +292,21 @@ class UnlockCnGmsHook : SystemServerHook {
         const val PARCELED_LIST_SLICE_CLASS = "android.content.pm.ParceledListSlice"
         const val APPLICATION_PM_CLASS = "android.app.ApplicationPackageManager"
         const val SERVICE_MANAGER_CLASS = "android.os.ServiceManager"
+        const val LOCAL_SERVICES_CLASS = "com.android.server.LocalServices"
+        const val USER_MANAGER_INTERNAL_CLASS = "com.android.server.pm.UserManagerInternal"
+        const val IPACKAGE_DATA_OBSERVER_CLASS = "android.content.pm.IPackageDataObserver"
         const val BACKGROUND_THREAD_CLASS = "com.android.internal.os.BackgroundThread"
 
         const val GMS_PACKAGE = "com.google.android.gms"
+        const val VENDING_PACKAGE = "com.android.vending"
         const val USER_ALL = -1
+        const val USER_SYSTEM = 0
         const val TOGGLE_DEBOUNCE_MS = 250L
+
+        val REFRESH_PACKAGES: List<String> = listOf(
+            GMS_PACKAGE,
+            VENDING_PACKAGE,
+        )
 
         val HIDDEN_CN_GMS_FEATURES: Set<String> = setOf(
             "cn.google.services",
