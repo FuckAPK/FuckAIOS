@@ -23,6 +23,8 @@ enum class Feature(
     UNLOCK_SUPER_RESOLUTION("unlock_super_resolution"),
     FREEFORM_COMPAT("fix_freeform_compat"),
     FREEFORM_CAPTION("fix_freeform_caption"),
+    AUTO_FREEFORM_SHARE("auto_freeform_share"),
+    AUTO_FREEFORM_SHARE_IMMERSIVE_ONLY("auto_freeform_share_immersive_only", defaultEnabled = false),
     KEEP_HIGH_POWER_ALERT_ON_UPDATE("keep_high_power_alert_on_update"),
     UNLOCK_DOUBLE_APP("unlock_double_app"),
     UNLOCK_CN_GMS("unlock_cn_gms"),

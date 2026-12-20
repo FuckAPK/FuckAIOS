@@ -255,6 +255,20 @@ private fun FeaturePreferencesList(
                     checked = featureStates[Feature.FREEFORM_CAPTION] ?: true,
                     onCheckedChange = { onToggle(Feature.FREEFORM_CAPTION, it) },
                 )
+                val autoFreeformShareEnabled = featureStates[Feature.AUTO_FREEFORM_SHARE] ?: true
+                SwitchPreferenceItem(
+                    title = stringResource(R.string.pref_auto_freeform_share_title),
+                    summary = stringResource(R.string.pref_auto_freeform_share_summary),
+                    checked = autoFreeformShareEnabled,
+                    onCheckedChange = { onToggle(Feature.AUTO_FREEFORM_SHARE, it) },
+                )
+                SwitchPreferenceItem(
+                    title = stringResource(R.string.pref_auto_freeform_share_immersive_only_title),
+                    summary = stringResource(R.string.pref_auto_freeform_share_immersive_only_summary),
+                    checked = featureStates[Feature.AUTO_FREEFORM_SHARE_IMMERSIVE_ONLY] ?: false,
+                    enabled = autoFreeformShareEnabled,
+                    onCheckedChange = { onToggle(Feature.AUTO_FREEFORM_SHARE_IMMERSIVE_ONLY, it) },
+                )
             }
         }
 

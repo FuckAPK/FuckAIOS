@@ -17,6 +17,7 @@ object HookDispatcher {
         UnlockSuperResolutionHook(),
         FixFreeformCompatHook(),
         ManageFreeformCaptionHook(),
+        AutoFreeformShareHook(),
         SyncDoubleAppResolverHook(),
         UnlockCnGmsHook(),
     )
@@ -26,6 +27,7 @@ object HookDispatcher {
         DisableGameLaunchAutoCleanHook(),
         RestoreClipboardOverlayHook(),
         FixFreeformCaptionHook(),
+        FixFreeformShareTransitionHook(),
         KeepHighPowerAlertOnUpdateHook(),
         UnlockDoubleAppHook(),
     )
