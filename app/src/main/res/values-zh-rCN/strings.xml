@@ -3,55 +3,55 @@
     <string name="app_desc">努比亚星云 AIOS 2.0.26 系统增强模块</string>
 
     <string name="status_connecting">正在连接 Xposed 服务…</string>
-    <string name="status_loading_prefs">正在加载配置…</string>
+    <string name="status_loading_prefs">正在加载设置…</string>
     <string name="status_inactive_title">模块未激活</string>
     <string name="status_inactive_desc">请在 LSPosed / Vector 管理器中启用 Fuck AIOS 并勾选所需作用域，然后重新打开设置。</string>
-    <string name="status_prefs_error_title">远程配置不可用</string>
-    <string name="status_prefs_error_desc">无法读取 Xposed 远程配置：%1$s</string>
+    <string name="status_prefs_error_title">无法加载设置</string>
+    <string name="status_prefs_error_desc">无法读取模块设置：%1$s</string>
 
     <string name="category_system">系统</string>
     <string name="category_systemui">状态栏与界面</string>
     <string name="category_game">游戏空间</string>
-    <string name="category_freeform">小窗兼容</string>
+    <string name="category_freeform">小窗模式</string>
 
-    <string name="pref_strong_auth_title">去除 72 小时强认证密码限制</string>
-    <string name="pref_strong_auth_summary">阻止系统定时强制要求输入锁屏密码，保留开机首解与主动锁定。</string>
+    <string name="pref_strong_auth_title">禁用 72 小时定期密码验证</string>
+    <string name="pref_strong_auth_summary">不再定期强制要求输入锁屏密码，保留开机首次解锁与主动锁定。</string>
 
-    <string name="pref_installer_hijack_title">去除默认软件包安装器劫持</string>
-    <string name="pref_installer_hijack_summary">解除安装 APK 时对系统自带安装器的强制重定向。</string>
+    <string name="pref_installer_hijack_title">去除自带安装器劫持</string>
+    <string name="pref_installer_hijack_summary">安装应用时不再强制使用系统自带安装器。</string>
 
-    <string name="pref_keep_high_power_alert_title">更新软件时不重置高耗电提醒</string>
-    <string name="pref_keep_high_power_alert_summary">拦截省电管理在应用覆盖更新时误删高耗电提醒配置，保留已关闭的提醒开关（真正卸载时仍正常清理）。</string>
+    <string name="pref_keep_high_power_alert_title">更新应用时不重置高耗电提醒</string>
+    <string name="pref_keep_high_power_alert_summary">应用更新后保留已关闭的高耗电提醒设置，卸载时仍正常清除。</string>
 
-    <string name="pref_unlock_double_app_title">放开应用分身支持</string>
-    <string name="pref_unlock_double_app_summary">在应用分身中放开所有可启动的第三方应用，解除低内存分身数量限制，并同步更新系统分身列表与跨应用选择器。</string>
+    <string name="pref_unlock_double_app_title">放开应用分身限制</string>
+    <string name="pref_unlock_double_app_summary">支持为所有第三方应用创建分身，并解除分身数量限制。</string>
 
     <string name="pref_unlock_cn_gms_title">解除国行 GMS 限制</string>
-    <string name="pref_unlock_cn_gms_summary">隐藏 cn.google.services 与 services_updater 系统特性以开启快捷分享（Nearby Share）、快速配对、位置共享及 Play 商店自身更新；切换时会自动重启 Google Play 服务与 Play 商店并清理其缓存。</string>
+    <string name="pref_unlock_cn_gms_summary">解锁快捷分享、快速配对、位置共享及 Play 商店自动更新。切换时会自动重启 Google Play 服务与 Play 商店。</string>
 
-    <string name="pref_vpn_speed_title">纠正 VPN 下网速翻倍</string>
-    <string name="pref_vpn_speed_summary">从状态栏网速统计中扣除虚拟网卡流量。</string>
+    <string name="pref_vpn_speed_title">修复 VPN 下网速翻倍</string>
+    <string name="pref_vpn_speed_summary">修复开启 VPN 时状态栏实时网速显示翻倍的问题。</string>
 
-    <string name="pref_clipboard_overlay_title">还原原生剪切板悬浮窗</string>
-    <string name="pref_clipboard_overlay_summary">解除国内版屏蔽，恢复 AOSP 剪切板预览与编辑悬浮窗。</string>
+    <string name="pref_clipboard_overlay_title">恢复原生剪贴板悬浮窗</string>
+    <string name="pref_clipboard_overlay_summary">复制内容后显示系统原生的预览与快捷编辑悬浮窗。</string>
 
-    <string name="pref_game_cleanup_title">禁用游戏模式自动后台清理</string>
-    <string name="pref_game_cleanup_summary">阻止进游戏时及 3 分钟定时自动查杀后台，保留侧边栏手动清理。</string>
+    <string name="pref_game_cleanup_title">禁用游戏模式自动清理后台</string>
+    <string name="pref_game_cleanup_summary">进入游戏及游玩期间不再自动清理后台应用，保留游戏侧边栏的手动清理。</string>
 
     <string name="pref_unlock_super_resolution_title">解除超境画质游戏限制</string>
-    <string name="pref_unlock_super_resolution_summary">开启全游戏 GFRC 开关，为所有已加入游戏空间的游戏解锁超境画质及全部画质/插帧档位。</string>
+    <string name="pref_unlock_super_resolution_summary">让游戏空间内的所有游戏均可开启超境画质及全部画质、插帧档位。</string>
 
-    <string name="pref_freeform_compat_title">强开小窗与原生比例适配</string>
-    <string name="pref_freeform_compat_summary">解除小窗应用白名单限制，并为强开的非缩放应用保持原生屏幕比例。</string>
+    <string name="pref_freeform_compat_title">解除小窗限制并保持原生比例</string>
+    <string name="pref_freeform_compat_summary">允许任意应用以小窗打开，并为不支持缩放的应用保持原有屏幕比例。</string>
 
-    <string name="pref_freeform_caption_title">系统级托管小窗顶栏</string>
-    <string name="pref_freeform_caption_summary">由 system_server 接管强开非缩放应用及 Firefox/Gecko 系浏览器的小窗顶栏，无需勾选目标应用作用域，同时避免按钮错位、丢贴图与网页界面透明。</string>
+    <string name="pref_freeform_caption_title">修复小窗顶栏与画面异常</string>
+    <string name="pref_freeform_caption_summary">修复部分应用和 Firefox 系浏览器在小窗下的顶栏按钮错位、画面异常及网页透明问题。</string>
 
     <string name="pref_auto_freeform_share_title">分享自动唤起小窗</string>
-    <string name="pref_auto_freeform_share_summary">在应用内或截屏分享时保持分享面板为原生浮层，并将选中的目标分享应用自动以小窗打开；为透明分享页补充与顶栏同色的实心底板、平滑衔接过渡动画，并在分享接力时保持小窗位置。</string>
+    <string name="pref_auto_freeform_share_summary">从应用内或截屏分享内容时，自动以小窗打开目标应用，避免打断当前页面。</string>
 
-    <string name="pref_auto_freeform_share_immersive_only_title">仅沉浸全屏应用生效</string>
-    <string name="pref_auto_freeform_share_immersive_only_summary">开启后仅在隐藏了状态栏或导航栏的全屏界面（如游戏、全屏视频/看图）中分享时自动唤起小窗；关闭时对所有非桌面应用生效。</string>
+    <string name="pref_auto_freeform_share_immersive_only_title">仅全屏应用生效</string>
+    <string name="pref_auto_freeform_share_immersive_only_summary">仅在游戏、全屏视频等全屏界面分享时以小窗打开，关闭则对所有应用生效。</string>
 
     <string name="settings_footer">v%1$s · %2$s\n开关更改即时生效，无需重启</string>
 </resources>

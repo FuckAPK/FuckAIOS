@@ -3,55 +3,55 @@
     <string name="app_desc">System enhancements for nubia Nebula AIOS 2.0.26</string>
 
     <string name="status_connecting">Connecting to Xposed service…</string>
-    <string name="status_loading_prefs">Loading preferences…</string>
+    <string name="status_loading_prefs">Loading settings…</string>
     <string name="status_inactive_title">Module Not Active</string>
     <string name="status_inactive_desc">Enable Fuck AIOS in LSPosed / Vector Manager and select the required scopes, then reopen settings.</string>
-    <string name="status_prefs_error_title">Remote Preferences Unavailable</string>
-    <string name="status_prefs_error_desc">Failed to access Xposed remote preferences: %1$s</string>
+    <string name="status_prefs_error_title">Unable to Load Settings</string>
+    <string name="status_prefs_error_desc">Failed to load module settings: %1$s</string>
 
     <string name="category_system">System</string>
     <string name="category_systemui">Status Bar &amp; System UI</string>
     <string name="category_game">Game Space</string>
     <string name="category_freeform">Freeform Window</string>
 
-    <string name="pref_strong_auth_title">Disable 72h Strong Auth Timeout</string>
-    <string name="pref_strong_auth_summary">Prevent periodic forced password prompts while keeping first-boot unlock and Lockdown intact.</string>
+    <string name="pref_strong_auth_title">Disable 72-Hour Password Prompt</string>
+    <string name="pref_strong_auth_summary">Stop periodic forced password prompts while keeping first-boot unlock and Lockdown mode.</string>
 
-    <string name="pref_installer_hijack_title">Remove Package Installer Hijack</string>
-    <string name="pref_installer_hijack_summary">Stop redirecting APK installations to the built-in system installer.</string>
+    <string name="pref_installer_hijack_title">Disable Built-in Installer Hijack</string>
+    <string name="pref_installer_hijack_summary">Stop forcing app installations through the built-in system installer.</string>
 
-    <string name="pref_keep_high_power_alert_title">Preserve High Power Alert on Update</string>
-    <string name="pref_keep_high_power_alert_summary">Ignore PACKAGE_REMOVED with EXTRA_REPLACING in PowerSaveMode so disabled high power alerts persist across app updates.</string>
+    <string name="pref_keep_high_power_alert_title">Keep High Power Alert Settings on Update</string>
+    <string name="pref_keep_high_power_alert_summary">Keep disabled high power alert settings after app updates, while still clearing them on uninstall.</string>
 
     <string name="pref_unlock_double_app_title">Unlock All Third-Party Double Apps</string>
-    <string name="pref_unlock_double_app_summary">Allow cloning all launchable third-party apps in Double App settings, remove low-RAM count limits, and keep system resolver and 999→0 fallback lists in sync.</string>
+    <string name="pref_unlock_double_app_summary">Allow cloning all third-party apps in Double App settings and remove the clone count limit.</string>
 
     <string name="pref_unlock_cn_gms_title">Unlock CN GMS Restrictions</string>
-    <string name="pref_unlock_cn_gms_summary">Hide cn.google.services and services_updater features to unlock Quick Share (Nearby Share), Fast Pair, Location Sharing, and Play Store self-updates. Automatically restarts Google Play Services and Play Store and clears their caches when toggled.</string>
+    <string name="pref_unlock_cn_gms_summary">Enable Quick Share, Fast Pair, Location Sharing, and Play Store self-updates. Automatically restarts Google Play Services and Play Store when toggled.</string>
 
     <string name="pref_vpn_speed_title">Fix Doubled VPN Network Speed</string>
-    <string name="pref_vpn_speed_summary">Subtract virtual VPN interface traffic from status bar speed measurements.</string>
+    <string name="pref_vpn_speed_summary">Fix status bar network speed showing double when a VPN is active.</string>
 
     <string name="pref_clipboard_overlay_title">Restore Native Clipboard Overlay</string>
-    <string name="pref_clipboard_overlay_summary">Re-enable the AOSP clipboard preview and edit overlay suppressed on domestic ROMs.</string>
+    <string name="pref_clipboard_overlay_summary">Show the native clipboard preview and quick-edit overlay when copying content.</string>
 
     <string name="pref_game_cleanup_title">Disable Game Mode Auto Cleanup</string>
-    <string name="pref_game_cleanup_summary">Block automatic background killing on game launch and 3-minute intervals while keeping manual sidebar clean working.</string>
+    <string name="pref_game_cleanup_summary">Prevent automatic background cleanup when launching or playing games, while keeping manual cleanup in the sidebar.</string>
 
     <string name="pref_unlock_super_resolution_title">Unlock Super Resolution for All Games</string>
-    <string name="pref_unlock_super_resolution_summary">Enable full-game GFRC mode so all games in Game Space unlock Super Resolution and AI Frame Interpolation across all tiers.</string>
+    <string name="pref_unlock_super_resolution_summary">Allow all games in Game Space to use Super Resolution and all quality and frame interpolation tiers.</string>
 
-    <string name="pref_freeform_compat_title">Force Freeform &amp; Native Aspect Ratio</string>
-    <string name="pref_freeform_compat_summary">Unlock the freeform whitelist and preserve native screen aspect ratio for force-unlocked unresizeable apps.</string>
+    <string name="pref_freeform_compat_title">Unlock Freeform &amp; Preserve Aspect Ratio</string>
+    <string name="pref_freeform_compat_summary">Allow any app to open in a freeform window and preserve the native aspect ratio for apps that don\'t support resizing.</string>
 
-    <string name="pref_freeform_caption_title">System-Managed Freeform Caption Bar</string>
-    <string name="pref_freeform_caption_summary">Host the freeform caption bar in system_server for force-unlocked unresizeable apps and Firefox/Gecko browsers to prevent broken buttons, GL context loss, and transparent WebRender views without per-app scope.</string>
+    <string name="pref_freeform_caption_title">Fix Freeform Title Bar &amp; Rendering</string>
+    <string name="pref_freeform_caption_summary">Fix misaligned title bar buttons, broken graphics, and transparent pages in freeform windows for incompatible apps and Firefox-based browsers.</string>
 
-    <string name="pref_auto_freeform_share_title">Auto Freeform for Share</string>
-    <string name="pref_auto_freeform_share_summary">Automatically open the selected share target app in a freeform window while keeping the share sheet native, adding a caption-matched backdrop for translucent share overlays, smoothing transitions, and preserving window position across share handoffs.</string>
+    <string name="pref_auto_freeform_share_title">Open Share Targets in Freeform</string>
+    <string name="pref_auto_freeform_share_summary">Automatically open the selected app in a freeform window when sharing from an app or screenshot, without leaving the current screen.</string>
 
-    <string name="pref_auto_freeform_share_immersive_only_title">Immersive Fullscreen Apps Only</string>
-    <string name="pref_auto_freeform_share_immersive_only_summary">Only trigger auto-freeform share when the underlying app hides the status or navigation bar (games, fullscreen videos/viewers); when off, applies to all non-launcher apps.</string>
+    <string name="pref_auto_freeform_share_immersive_only_title">Fullscreen Apps Only</string>
+    <string name="pref_auto_freeform_share_immersive_only_summary">Only open share targets in a freeform window when sharing from fullscreen apps such as games or video players; applies to all apps when off.</string>
 
     <string name="settings_footer">v%1$s · %2$s\nChanges take effect immediately</string>
 </resources>
