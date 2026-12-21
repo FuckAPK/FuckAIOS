@@ -17,6 +17,7 @@ object HookDispatcher {
         UnlockSuperResolutionHook(),
         FixFreeformCompatHook(),
         ManageFreeformCaptionHook(),
+        FixFreeformImeHook(),
         AutoFreeformShareHook(),
         SyncDoubleAppResolverHook(),
         UnlockCnGmsHook(),

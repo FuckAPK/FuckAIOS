@@ -45,7 +45,7 @@
     <string name="pref_freeform_compat_summary">允许任意应用以小窗打开，并为不支持缩放的应用保持原有屏幕比例。</string>
 
     <string name="pref_freeform_caption_title">修复小窗顶栏与画面异常</string>
-    <string name="pref_freeform_caption_summary">修复部分应用和 Firefox 系浏览器在小窗下的顶栏按钮错位、画面异常及网页透明问题。</string>
+    <string name="pref_freeform_caption_summary">修复部分应用和 Firefox 系浏览器在小窗下的顶栏按钮错位、画面异常及网页透明问题，并修复小窗直接进入输入状态时被输入法遮挡。</string>
 
     <string name="pref_auto_freeform_share_title">分享自动唤起小窗</string>
     <string name="pref_auto_freeform_share_summary">从应用内或截屏分享内容时，自动以小窗打开目标应用，避免打断当前页面。</string>

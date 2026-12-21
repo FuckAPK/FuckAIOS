@@ -45,7 +45,7 @@
     <string name="pref_freeform_compat_summary">Allow any app to open in a freeform window and preserve the native aspect ratio for apps that don\'t support resizing.</string>
 
     <string name="pref_freeform_caption_title">Fix Freeform Title Bar &amp; Rendering</string>
-    <string name="pref_freeform_caption_summary">Fix misaligned title bar buttons, broken graphics, and transparent pages in freeform windows for incompatible apps and Firefox-based browsers.</string>
+    <string name="pref_freeform_caption_summary">Fix misaligned title bar buttons, broken graphics, and transparent pages in freeform windows for incompatible apps and Firefox-based browsers, and keep freeform windows opened straight into text input from being covered by the keyboard.</string>
 
     <string name="pref_auto_freeform_share_title">Open Share Targets in Freeform</string>
     <string name="pref_auto_freeform_share_summary">Automatically open the selected app in a freeform window when sharing from an app or screenshot, without leaving the current screen.</string>
