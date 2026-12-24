@@ -21,6 +21,7 @@ object HookDispatcher {
         AutoFreeformShareHook(),
         SyncDoubleAppResolverHook(),
         UnlockCnGmsHook(),
+        DisableGmsOptimizerHook(),
     )
 
     private val packageHooks: List<PackageHook> = listOf(

@@ -27,7 +27,7 @@
     <string name="pref_unlock_double_app_summary">支持为所有第三方应用创建分身，并解除分身数量限制。</string>
 
     <string name="pref_unlock_cn_gms_title">解除国行 GMS 限制</string>
-    <string name="pref_unlock_cn_gms_summary">解锁快捷分享、快速配对、位置共享及 Play 商店自动更新。切换时会自动重启 Google Play 服务与 Play 商店。</string>
+    <string name="pref_unlock_cn_gms_summary">解锁快捷分享、快速配对、位置共享及 Play 商店自动更新，并阻止系统自动屏蔽 Google 服务联网与后台限制。切换时会自动重启 Google Play 服务与 Play 商店。</string>
 
     <string name="pref_vpn_speed_title">修复 VPN 下网速翻倍</string>
     <string name="pref_vpn_speed_summary">修复开启 VPN 时状态栏实时网速显示翻倍的问题。</string>
