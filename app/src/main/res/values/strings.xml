@@ -29,6 +29,9 @@
     <string name="pref_unlock_cn_gms_title">Unlock CN GMS Restrictions</string>
     <string name="pref_unlock_cn_gms_summary">Enable Quick Share, Fast Pair, Location Sharing, and Play Store self-updates, and prevent the system from blocking Google services network access or applying background restrictions. Automatically restarts Google Play Services and Play Store when toggled.</string>
 
+    <string name="pref_custom_assistant_title">Support Switching Digital Assistant</string>
+    <string name="pref_custom_assistant_summary">Use the digital assistant selected in Settings for power key, side key, and navigation gestures, and keep its voice interaction service active across reboots.</string>
+
     <string name="pref_vpn_speed_title">Fix Doubled VPN Network Speed</string>
     <string name="pref_vpn_speed_summary">Fix status bar network speed showing double when a VPN is active.</string>
 

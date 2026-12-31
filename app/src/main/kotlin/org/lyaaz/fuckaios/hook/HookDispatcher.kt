@@ -22,6 +22,7 @@ object HookDispatcher {
         SyncDoubleAppResolverHook(),
         UnlockCnGmsHook(),
         DisableGmsOptimizerHook(),
+        EnableCustomAssistantHook(),
     )
 
     private val packageHooks: List<PackageHook> = listOf(
@@ -32,6 +33,7 @@ object HookDispatcher {
         FixFreeformShareTransitionHook(),
         KeepHighPowerAlertOnUpdateHook(),
         UnlockDoubleAppHook(),
+        EnableCustomAssistantUiHook(),
     )
 
     fun findRecordedHandle(fullId: String, executable: Executable): XposedInterface.HookHandle? {

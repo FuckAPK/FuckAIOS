@@ -204,6 +204,12 @@ private fun FeaturePreferencesList(
                     checked = featureStates[Feature.UNLOCK_CN_GMS] ?: true,
                     onCheckedChange = { onToggle(Feature.UNLOCK_CN_GMS, it) },
                 )
+                SwitchPreferenceItem(
+                    title = stringResource(R.string.pref_custom_assistant_title),
+                    summary = stringResource(R.string.pref_custom_assistant_summary),
+                    checked = featureStates[Feature.ENABLE_CUSTOM_ASSISTANT] ?: true,
+                    onCheckedChange = { onToggle(Feature.ENABLE_CUSTOM_ASSISTANT, it) },
+                )
             }
         }
 

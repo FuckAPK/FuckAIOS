@@ -28,6 +28,7 @@ enum class Feature(
     KEEP_HIGH_POWER_ALERT_ON_UPDATE("keep_high_power_alert_on_update"),
     UNLOCK_DOUBLE_APP("unlock_double_app"),
     UNLOCK_CN_GMS("unlock_cn_gms"),
+    ENABLE_CUSTOM_ASSISTANT("enable_custom_assistant"),
     ;
 
     companion object {
